@@ -518,7 +518,11 @@ describe("QA técnicos: ciclo de vida del cargo", () => {
     );
     const { charges } = await getTechnicianAccount(ids.cl, ids.techs.T3);
     const summary = summarizeByTechnician(charges).get(ids.techs.T3)!;
-    expect(summary).toMatchObject({ charged: 544000, paid: 500000, balance: 44000, pendingDocuments: 2 });
+    // Chile: every charge is CLP, so one saldo.
+    expect(summary).toMatchObject({
+      byCurrency: [{ currency: "CLP", charged: 544000, paid: 500000, balance: 44000 }],
+      pendingDocuments: 2,
+    });
     expect(charges.find((row) => row.id === bol.id)?.outstanding).toBe(44000);
     // A boleta cannot be paid above its líquido (the retención is not owed to the technician).
     expect(
@@ -983,7 +987,12 @@ describe("QA técnicos: pantallas y regresión", () => {
       }),
     );
     const { charges, payments } = await getTechnicianAccount(ids.uy, ids.uyTech);
-    expect(summarizeByTechnician(charges).get(ids.uyTech)).toMatchObject({ charged: 12200, paid: 2200, balance: 10000, pendingDocuments: 1 });
+    // One currency (the company's, UYU): one saldo, the same as before.
+    expect(summarizeByTechnician(charges).get(ids.uyTech)).toMatchObject({
+      byCurrency: [{ currency: "UYU", charged: 12200, paid: 2200, balance: 10000 }],
+      pendingDocuments: 1,
+    });
+    expect(payments[0]?.currency).toBe("UYU");
     expect(payments).toHaveLength(1);
     expect(charges[0]).toMatchObject({ backing: null, linked_document: null });
     expect(await fails(member.rpc("link_technician_tax_id", { p_personnel_id: ids.uyTech, p_tax_id: "1-9", p_supplier_name: null }))).toMatch(
