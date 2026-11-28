@@ -518,7 +518,11 @@ describe("QA técnicos: ciclo de vida del cargo", () => {
     );
     const { charges } = await getTechnicianAccount(ids.cl, ids.techs.T3);
     const summary = summarizeByTechnician(charges).get(ids.techs.T3)!;
-    expect(summary).toMatchObject({ charged: 544000, paid: 500000, balance: 44000, pendingDocuments: 2 });
+    // Chile: every charge is CLP, so one saldo.
+    expect(summary).toMatchObject({
+      byCurrency: [{ currency: "CLP", charged: 544000, paid: 500000, balance: 44000 }],
+      pendingDocuments: 2,
+    });
     expect(charges.find((row) => row.id === bol.id)?.outstanding).toBe(44000);
     // A boleta cannot be paid above its líquido (the retención is not owed to the technician).
     expect(
@@ -942,11 +946,18 @@ describe("QA técnicos: pantallas y regresión", () => {
 
   it("20. the assistant (and MCP, the same tools) reads the saldo of each technician from what is owed", async () => {
     const outcome = await executeTool("get_technician_balances", {}, { companyId: ids.cl });
-    const balances = outcome.result as { technician: string; outstanding: number }[];
+    const balances = outcome.result as {
+      technician: string;
+      outstanding_by_currency: { currency: string; outstanding: number }[];
+    }[];
     for (const key of ["T1", "T3"]) {
       const { charges } = await getTechnicianAccount(ids.cl, ids.techs[key]);
-      const expected = summarizeByTechnician(charges).get(ids.techs[key])?.balance ?? 0;
-      expect(balances.find((row) => row.technician === `${tag} Técnico ${key}`)?.outstanding ?? 0).toBeCloseTo(expected, 6);
+      // Chile: every charge is in CLP, so there is one saldo.
+      const expected = summarizeByTechnician(charges).get(ids.techs[key])?.byCurrency ?? [];
+      const row = balances.find((candidate) => candidate.technician === `${tag} Técnico ${key}`);
+      expect(row?.outstanding_by_currency ?? []).toEqual(
+        expected.map((entry) => ({ currency: entry.currency, outstanding: entry.balance })),
+      );
     }
   });
 
@@ -976,7 +987,12 @@ describe("QA técnicos: pantallas y regresión", () => {
       }),
     );
     const { charges, payments } = await getTechnicianAccount(ids.uy, ids.uyTech);
-    expect(summarizeByTechnician(charges).get(ids.uyTech)).toMatchObject({ charged: 12200, paid: 2200, balance: 10000, pendingDocuments: 1 });
+    // One currency (the company's, UYU): one saldo, the same as before.
+    expect(summarizeByTechnician(charges).get(ids.uyTech)).toMatchObject({
+      byCurrency: [{ currency: "UYU", charged: 12200, paid: 2200, balance: 10000 }],
+      pendingDocuments: 1,
+    });
+    expect(payments[0]?.currency).toBe("UYU");
     expect(payments).toHaveLength(1);
     expect(charges[0]).toMatchObject({ backing: null, linked_document: null });
     expect(await fails(member.rpc("link_technician_tax_id", { p_personnel_id: ids.uyTech, p_tax_id: "1-9", p_supplier_name: null }))).toMatch(

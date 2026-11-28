@@ -49,13 +49,18 @@ vi.mock("@/lib/dal", () => ({
 }));
 vi.mock("@/lib/technicianDal", () => ({
   getTechnicianCharges: async () => [
-    { personnel_id: "t-1", personnel_name: "Pedro", project_name: "A", charge_date: "2026-09-01", amount: 100, outstanding: 60 },
-    { personnel_id: "t-1", personnel_name: "Pedro", project_name: "B", charge_date: "2026-09-02", amount: 50, outstanding: 0 },
+    { personnel_id: "t-1", personnel_name: "Pedro", project_name: "A", charge_date: "2026-09-01", amount: 100, outstanding: 60, currency: "UYU" },
+    { personnel_id: "t-1", personnel_name: "Pedro", project_name: "B", charge_date: "2026-09-02", amount: 50, outstanding: 0, currency: "UYU" },
+    { personnel_id: "t-1", personnel_name: "Pedro", project_name: "C", charge_date: "2026-09-03", amount: 30, outstanding: 30, currency: "USD" },
+    { personnel_id: "t-1", personnel_name: "Pedro", project_name: "D", charge_date: "2026-09-04", amount: 5, outstanding: 5, currency: "UYU" },
   ],
 }));
 vi.mock("@/lib/reporting", () => ({
   computeMonthlyResult: async () => ({ netSales: 10 }),
-  computeProjectProfitability: async () => ({}),
+}));
+const getProjectSummary = vi.fn();
+vi.mock("@/lib/projectProfitability", () => ({
+  getProjectSummary: (...args: unknown[]) => getProjectSummary(...args),
 }));
 
 import { executeTool, findByName, TOOL_DEFINITIONS } from "@/lib/ai/tools";
@@ -165,10 +170,57 @@ describe("read tools", () => {
     expect(project).toMatchObject({ quote_numbers: ["COT-77"], invoiced_amount: 400, balance_to_invoice: 600, status_label: "En ejecución" });
   });
 
-  it("get_technician_balances adds up what is still owed per technician", async () => {
+  it("get_project_detail returns the six figures of the job's page, unknown ones as null", async () => {
+    getProjectSummary.mockResolvedValue({
+      currency: "CLP",
+      quoted: 1000,
+      billed: 400,
+      expenses: 100,
+      technicians: 50,
+      margin: 250,
+      marginPct: 62.5,
+      excluded: [{ kind: "gastos", currency: "USD", amount: 10 }],
+    });
+    const outcome = await executeTool("get_project_detail", { project_id: "pr-1" }, ctx);
+    expect(getProjectSummary).toHaveBeenCalledWith("co-1", "pr-1");
+    expect(outcome.result).toMatchObject({
+      balance_to_invoice: 600,
+      summary: {
+        total_quoted: 1000,
+        total_billed: 400,
+        total_expenses: 100,
+        total_technicians: 50,
+        margin: 250,
+        margin_pct: 62.5,
+        excluded_other_currency: [{ kind: "gastos", currency: "USD", amount: 10 }],
+      },
+    });
+
+    getProjectSummary.mockResolvedValue({
+      currency: "CLP", quoted: null, billed: 400, expenses: null, technicians: null, margin: null, marginPct: null, excluded: [],
+    });
+    const unknown = await executeTool("get_project_detail", { project_id: "pr-1" }, ctx);
+    expect(unknown.result).toMatchObject({
+      balance_to_invoice: null,
+      summary: { total_quoted: null, total_expenses: null, total_technicians: null, margin: null, margin_pct: null },
+    });
+  });
+
+  it("get_technician_balances adds up what is still owed per technician, each currency apart", async () => {
     const outcome = await executeTool("get_technician_balances", {}, ctx);
     expect(outcome.result).toEqual([
-      { technician: "Pedro", outstanding: 60, pending_charges: [{ project: "A", date: "2026-09-01", amount: 100, outstanding: 60 }] },
+      {
+        technician: "Pedro",
+        outstanding_by_currency: [
+          { currency: "UYU", outstanding: 65 },
+          { currency: "USD", outstanding: 30 },
+        ],
+        pending_charges: [
+          { project: "A", date: "2026-09-01", currency: "UYU", amount: 100, outstanding: 60 },
+          { project: "C", date: "2026-09-03", currency: "USD", amount: 30, outstanding: 30 },
+          { project: "D", date: "2026-09-04", currency: "UYU", amount: 5, outstanding: 5 },
+        ],
+      },
     ]);
   });
 
