@@ -62,6 +62,8 @@ La pantalla **Proyectos** (`/companies/{id}/projects`) muestra, para el período
 
 Cada proyecto guarda dos montos: la **cotización** (lo que se le vende al cliente, neto; contra ella se calcula el saldo por facturar al importar Nubox) y el **presupuesto de costo** (lo que se espera gastar). En el reporte de rentabilidad y en el panel, el desvío compara el **costo acumulado** del trabajo, convertido a la moneda de la empresa, con el presupuesto de costo; un trabajo sin presupuesto de costo muestra "Sin presupuesto". (Hasta el 2026-10-04 había un solo campo, `budget`, que se usaba para las dos cosas: su valor pasó a la cotización.)
 
+**Resumen del proyecto** (las seis tarjetas de la ficha del trabajo, también usadas por Rentabilidad y el asistente): todo va en la moneda del trabajo. Un gasto o cargo de técnico en otra moneda (ej. la parte en USD de una factura repartida a un trabajo en UYU) se convierte con el tipo de cambio guardado en su documento o, si no tiene, con el del día de su fecha, y la ficha lo dice ("Incluye montos en otra moneda convertidos…"). Si no hay ningún tipo de cambio, ese monto **no se suma** y se muestra como "Tipo de cambio pendiente". (Hasta el 2026-11-30 los montos en otra moneda quedaban siempre fuera de los totales.)
+
 ## 7. Ventas
 
 ### 7.1 Alta manual (todas las empresas)
@@ -276,6 +278,8 @@ Todos los reportes de una empresa usan **el mismo período** (mes elegido con el
 ### 10.2 Resultado mensual
 
 `/companies/{id}/reports/monthly-result`: el estado de resultados de gestión en formato clásico — ventas netas, costos directos, margen directo, costos generales (desglosados en gastos y costo de personal), resultado operativo — con los mismos enlaces de drill-down, gráfico de 12 meses y ranking de margen por área.
+
+Ventas netas se abre en **Facturas y recibos** (los documentos de venta, enlace a Ventas) y **Servicios recurrentes sin factura** (ciclos facturados o cobrados sin una factura asignada, ej. "Mantenimiento Happydog", que se cobra sin factura); Costos directos, en **Documentos de costo** y **Servicios recurrentes** (costo de cada servicio y reparto de licencias MS). Las filas de recurrentes llevan a `/reports/monthly-result/recurring?period=AAAA-MM`, que lista cada ciclo y costo sumado, con su total igual al de la fila. Un ciclo con factura cuenta en la factura, nunca dos veces. El panel de control indica bajo Ventas netas y Costos directos cuánto es de servicios recurrentes.
 
 ### 10.3 Rentabilidad por cliente, proyecto y área
 
