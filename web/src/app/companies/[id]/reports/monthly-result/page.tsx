@@ -140,6 +140,11 @@ export default async function MonthlyResultReportPage({
   const salesHref = `/companies/${id}/sales?from=${start}&to=${end}&voided=exclude`;
   const directCostsHref = `/companies/${id}/costs?from=${start}&to=${end}&classification=direct`;
   const generalCostsHref = `/companies/${id}/costs?from=${start}&to=${end}&classification=general`;
+  // Cycles without an invoice and the services' costs are no sales or cost
+  // documents: the lists above cannot show them, so they have their own.
+  const recurringHref = `/companies/${id}/reports/monthly-result/recurring?period=${period}`;
+  const hasRecurringRevenue = Math.abs(result.recurringRevenue) >= 0.005;
+  const hasRecurringCosts = Math.abs(result.recurringCosts) >= 0.005;
 
   // Share of net sales; none (not 0) when net sales are not positive
   // (lib/margins.ts): over a negative base the sign of every row flipped.
@@ -196,11 +201,22 @@ export default async function MonthlyResultReportPage({
             />
             <IncomeRow
               label="Facturas y recibos"
-              value={result.netSales}
+              value={result.netSales - result.recurringRevenue}
               currency={currency}
+              href={hasRecurringRevenue ? salesHref : undefined}
               indent
               muted
             />
+            {hasRecurringRevenue ? (
+              <IncomeRow
+                label="Servicios recurrentes sin factura"
+                value={result.recurringRevenue}
+                currency={currency}
+                href={recurringHref}
+                indent
+                muted
+              />
+            ) : null}
             <IncomeRow
               label="Costos directos"
               value={result.directCosts}
@@ -209,6 +225,26 @@ export default async function MonthlyResultReportPage({
               href={directCostsHref}
               percent={pct(result.directCosts)}
             />
+            {hasRecurringCosts ? (
+              <>
+                <IncomeRow
+                  label="Documentos de costo"
+                  value={result.directCosts - result.recurringCosts}
+                  currency={currency}
+                  href={directCostsHref}
+                  indent
+                  muted
+                />
+                <IncomeRow
+                  label="Servicios recurrentes"
+                  value={result.recurringCosts}
+                  currency={currency}
+                  href={recurringHref}
+                  indent
+                  muted
+                />
+              </>
+            ) : null}
             <IncomeRow
               label="Margen directo"
               value={result.directMargin}
