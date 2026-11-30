@@ -12,6 +12,8 @@ import {
   projectSummaryFromRows,
   totalProjectSummaries,
   type ProjectSummary,
+  type ProjectSummaryFx,
+  type ProjectSummaryRows,
   type ProjectSummaryTotals,
 } from "@/lib/projectSummary";
 
@@ -86,7 +88,7 @@ export async function getProjectSummaries(
   const readDirectCosts = async () => {
     let query = supabase
       .from("cost_documents")
-      .select("id, project_id, currency, net_amount")
+      .select("id, project_id, currency, net_amount, exchange_rate, document_date")
       .eq("company_id", companyId)
       .eq("classification", "direct");
     query = projectId ? query.eq("project_id", projectId) : query.not("project_id", "is", null);
@@ -98,7 +100,7 @@ export async function getProjectSummaries(
   const readAllocatedCosts = async () => {
     let query = supabase
       .from("cost_allocations")
-      .select("method, percentage, amount, project_id, cost_documents!inner(id, company_id, currency, net_amount)")
+      .select("method, percentage, amount, project_id, cost_documents!inner(id, company_id, currency, net_amount, exchange_rate, document_date)")
       .eq("cost_documents.company_id", companyId);
     query = projectId ? query.eq("project_id", projectId) : query.not("project_id", "is", null);
     const { data, error } = await selectAll(query);
@@ -106,35 +108,63 @@ export async function getProjectSummaries(
     return data;
   };
 
-  const [projects, quoteBilling, costs, charges, technicianDocumentIds] = await Promise.all([
+  // The company's currency (a document's stored rate is in it) and the
+  // snapshot table: an amount of a job in another currency converts with them.
+  const readCompanyCurrency = async () => {
+    const { data, error } = await supabase.from("companies").select("currency").eq("id", companyId).maybeSingle();
+    if (error) throw new Error(`No se pudo leer la empresa: ${error.message}`);
+    return (data?.currency as string | undefined) ?? null;
+  };
+
+  const [projects, quoteBilling, costs, charges, technicianDocumentIds, companyCurrency, rateTable] = await Promise.all([
     settle(readProjects(), "los trabajos", errors),
     getQuoteBilling(companyId, projectId ?? null),
     settle(Promise.all([readDirectCosts(), readAllocatedCosts()]), "los gastos de los trabajos", errors),
     settle(getTechnicianCharges(companyId, projectId ? { projectId } : {}), "los cargos de técnicos", errors),
     settle(getLinkedDocumentIds(companyId), "los documentos vinculados a cargos de técnicos", errors),
+    settle(readCompanyCurrency(), "la moneda de la empresa", errors),
+    settle(getRateTable(), "los tipos de cambio", errors),
   ]);
+  // Without either, amounts in another currency are left out and listed
+  // (tipo de cambio pendiente), never added 1:1.
+  const fx: ProjectSummaryFx | null =
+    companyCurrency && rateTable
+      ? {
+          companyCurrency,
+          convert: (amount, from, to, date) => convertOn(rateTable, amount, from, to, date),
+        }
+      : null;
 
   const billingByProject = new Map<string, QuoteBilling[]>();
   for (const row of quoteBilling) {
     billingByProject.set(row.project_id, [...(billingByProject.get(row.project_id) ?? []), row]);
   }
 
-  let costsByProject: Map<string, { id: string; currency: string; amount: number }[]> | null = null;
+  type JobCost = NonNullable<ProjectSummaryRows["costs"]>[number];
+  let costsByProject: Map<string, JobCost[]> | null = null;
   if (costs) {
-    const map = new Map<string, { id: string; currency: string; amount: number }[]>();
-    const push = (project: string | null, cost: { id: string; currency: string; amount: number }) => {
+    const map = new Map<string, JobCost[]>();
+    const push = (project: string | null, cost: JobCost) => {
       if (!project) return;
       map.set(project, [...(map.get(project) ?? []), cost]);
     };
     const [direct, allocated] = costs;
     for (const row of direct) {
-      push(row.project_id, { id: row.id, currency: row.currency, amount: Number(row.net_amount ?? 0) });
+      push(row.project_id, {
+        id: row.id,
+        currency: row.currency,
+        amount: Number(row.net_amount ?? 0),
+        document_date: row.document_date,
+        exchange_rate: row.exchange_rate,
+      });
     }
     for (const row of allocated) {
       const document = Array.isArray(row.cost_documents) ? row.cost_documents[0] : row.cost_documents;
       push(row.project_id, {
         id: document?.id ?? "",
         currency: document?.currency ?? "",
+        document_date: document?.document_date ?? null,
+        exchange_rate: document?.exchange_rate ?? null,
         amount: costAllocationShare({
           method: row.method,
           percentage: row.percentage,
@@ -170,6 +200,7 @@ export async function getProjectSummaries(
       costs: costsByProject ? (costsByProject.get(project.id) ?? []) : null,
       technicianCharges: chargesByProject ? (chargesByProject.get(project.id) ?? []) : null,
       technicianDocumentIds,
+      fx,
     }),
   }));
 

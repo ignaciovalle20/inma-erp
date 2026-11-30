@@ -19,6 +19,8 @@ import { getProjectSalesDocuments, getQuoteBilling, projectBillingTotals } from 
 import { PAYMENT_STATUS_LABEL, documentLabel, paymentStatus } from "@/lib/technicians";
 import { companyConfig } from "@/lib/companyConfig";
 import { projectSummaryFromRows } from "@/lib/projectSummary";
+import { getRateTable } from "@/lib/exchangeRates";
+import { convertOn } from "@/lib/multiCurrency";
 import { PageHeader } from "@/components/PageHeader";
 import { LinkButton } from "@/components/Button";
 import { Money, formatAmount } from "@/components/Money";
@@ -142,7 +144,7 @@ export default async function ProjectDetailPage({
   // each one issues), and the checklist + notes timeline: a failed read is
   // said on screen, never shown as an empty section ("no technician worked
   // on this job", "no notes").
-  const [costsRead, quotes, quoteBilling, salesRead, technicianRead, linkedDocsRead, logRead] = await Promise.all([
+  const [costsRead, quotes, quoteBilling, salesRead, technicianRead, linkedDocsRead, logRead, ratesRead] = await Promise.all([
     // A failed read shows "—" in Gastos and the margin, never a lower total.
     settle(getProjectCosts(id, projectId)),
     getProjectQuotes(id, projectId),
@@ -159,6 +161,10 @@ export default async function ProjectDetailPage({
         getCompanyMemberNames(id),
       ]),
     ),
+    // Snapshot rates: a gasto or cargo in another currency converts into the
+    // job's (lib/projectSummary toJobCurrency). Without them it is listed as
+    // "tipo de cambio pendiente", never added 1:1.
+    settle(getRateTable()),
   ]);
 
   const costs = costsRead.ok ? costsRead.value : [];
@@ -213,6 +219,12 @@ export default async function ProjectDetailPage({
     costs: costsRead.ok ? costs : null,
     technicianCharges: technicianReadFailed ? null : technicianCharges,
     technicianDocumentIds: linkedDocsRead.ok ? linkedDocsRead.value : null,
+    fx: ratesRead.ok
+      ? {
+          companyCurrency: currency,
+          convert: (amount, from, to, date) => convertOn(ratesRead.value, amount, from, to, date),
+        }
+      : null,
   });
   const EXCLUDED_KIND_LABEL = { gastos: "gastos", tecnicos: "técnicos" } as const;
 
@@ -424,9 +436,21 @@ export default async function ProjectDetailPage({
             </span>
           </div>
         </div>
+        {summary.converted.length > 0 ? (
+          <p className="text-[11.5px] text-[var(--color-muted)]">
+            Incluye montos en otra moneda convertidos a {projectCurrency} con el tipo de cambio de cada documento:{" "}
+            {summary.converted.map((item, index) => (
+              <span key={`${item.kind}-${item.currency}`}>
+                {index > 0 ? "; " : ""}
+                {EXCLUDED_KIND_LABEL[item.kind]} <Money value={item.amount} currency={item.currency} />
+              </span>
+            ))}
+            .
+          </p>
+        ) : null}
         {summary.excluded.length > 0 ? (
           <p className="text-[11.5px] text-[var(--color-warning-ink)]">
-            No incluye montos en otra moneda:{" "}
+            Tipo de cambio pendiente, no sumado en los totales:{" "}
             {summary.excluded.map((item, index) => (
               <span key={`${item.kind}-${item.currency}`}>
                 {index > 0 ? "; " : ""}
