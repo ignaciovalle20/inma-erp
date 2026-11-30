@@ -118,7 +118,8 @@ export async function getProjectSummaries(
 
   const [projects, quoteBilling, costs, charges, technicianDocumentIds, companyCurrency, rateTable] = await Promise.all([
     settle(readProjects(), "los trabajos", errors),
-    getQuoteBilling(companyId, projectId ?? null),
+    // A failed read leaves cotizado and facturado unknown ("—"), never zero.
+    settle(getQuoteBilling(companyId, projectId ?? null), "lo cotizado y facturado de los trabajos", errors),
     settle(Promise.all([readDirectCosts(), readAllocatedCosts()]), "los gastos de los trabajos", errors),
     settle(getTechnicianCharges(companyId, projectId ? { projectId } : {}), "los cargos de técnicos", errors),
     settle(getLinkedDocumentIds(companyId), "los documentos vinculados a cargos de técnicos", errors),
@@ -136,7 +137,7 @@ export async function getProjectSummaries(
       : null;
 
   const billingByProject = new Map<string, QuoteBilling[]>();
-  for (const row of quoteBilling) {
+  for (const row of quoteBilling ?? []) {
     billingByProject.set(row.project_id, [...(billingByProject.get(row.project_id) ?? []), row]);
   }
 
@@ -196,7 +197,7 @@ export async function getProjectSummaries(
     summary: projectSummaryFromRows({
       currency: project.currency,
       projectQuotedAmount: project.quoted_amount === null ? null : Number(project.quoted_amount),
-      quoteBilling: billingByProject.get(project.id) ?? [],
+      quoteBilling: quoteBilling === null ? null : (billingByProject.get(project.id) ?? []),
       costs: costsByProject ? (costsByProject.get(project.id) ?? []) : null,
       technicianCharges: chargesByProject ? (chargesByProject.get(project.id) ?? []) : null,
       technicianDocumentIds,

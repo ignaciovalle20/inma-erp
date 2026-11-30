@@ -194,6 +194,29 @@ describe("projectSummaryFromRows (job page = report = assistant)", () => {
     expect(summary).toMatchObject({ quoted: 900, billed: 0, expenses: 0, technicians: 0, margin: 0, marginPct: null });
   });
 
+  it("lists invoices with no exchange rate as pending facturado, outside the billed total", () => {
+    const summary = projectSummaryFromRows(
+      rows({
+        currency: "USD",
+        quoteBilling: [
+          { quoted_amount: 1_000, billed_amount: 100, billed_pending_rate: [{ currency: "UYU", amount: "4000" }] },
+          { quoted_amount: null, billed_amount: 0, billed_pending_rate: [{ currency: "UYU", amount: 500 }] },
+        ],
+      }),
+    );
+    expect(summary.billed).toBe(100);
+    expect(summary.excluded).toEqual([{ kind: "facturado", currency: "UYU", amount: 4_500 }]);
+  });
+
+  it("leaves cotizado, facturado and margen unknown (not zero) when the billing could not be read", () => {
+    const summary = projectSummaryFromRows(rows({ quoteBilling: null, costs: [{ id: "c", currency: "CLP", amount: 10 }] }));
+    expect(summary.quoted).toBeNull();
+    expect(summary.billed).toBeNull();
+    expect(summary.expenses).toBe(10);
+    expect(summary.margin).toBeNull();
+    expect(summary.marginPct).toBeNull();
+  });
+
   it("leaves gastos, técnicos and margen unknown when the charges or their documents were not read", () => {
     for (const broken of [rows({ technicianCharges: null }), rows({ technicianDocumentIds: null }), rows({ costs: null })]) {
       const summary = projectSummaryFromRows({ ...broken, quoteBilling: [{ quoted_amount: 10, billed_amount: 5 }] });
@@ -329,7 +352,7 @@ describe("totalProjectSummaries (client, area, month, company)", () => {
     });
   });
 
-  it("converts a job in another currency, and what its cards left out, with the rate of the job's date", () => {
+  it("converts a job in another currency with the rate of the job's date; what its cards left out stays out", () => {
     const totals = totalProjectSummaries(
       [
         { summary: job({ currency: "USD", quoted: 100, billed: 80, expenses: 10, technicians: 5, margin: 65 }), date: "2026-10-05" },
@@ -348,16 +371,45 @@ describe("totalProjectSummaries (client, area, month, company)", () => {
       "UYU",
       convert,
     );
+    // Before 2026-11-30 the excluded USD 20 + 4 were retried with the job's
+    // date (50 UYU/USD) and counted, while the job's own card said "pending".
     expect(totals).toMatchObject({
       quoted: 4_000,
       billed: 13_200,
-      expenses: 400 + 1_000 + 1_000,
-      technicians: 200 + 200,
-      margin: 13_200 - 2_400 - 400,
+      expenses: 400 + 1_000,
+      technicians: 200,
+      margin: 13_200 - 1_400 - 200,
       converted: true,
-      unconverted: [],
+      unconverted: [
+        { kind: "gastos", currency: "USD", amount: 20 },
+        { kind: "tecnicos", currency: "USD", amount: 4 },
+      ],
     });
-    expect(totals.marginPct).toBe(78.8);
+    expect(totals.marginPct).toBe(87.9);
+  });
+
+  it("counts an excluded amount that is already in the totals' currency (a UYU cost of a USD job)", () => {
+    const totals = totalProjectSummaries(
+      [
+        {
+          summary: job({ currency: "USD", billed: 100, expenses: 0, excluded: [{ kind: "gastos", currency: "UYU", amount: 800 }] }),
+          date: "2026-10-05",
+        },
+      ],
+      "UYU",
+      convert,
+    );
+    expect(totals).toMatchObject({ billed: 4_000, expenses: 800, unconverted: [] });
+  });
+
+  it("an invoice with no exchange rate stays out of facturado and is listed, never retried", () => {
+    const totals = totalProjectSummaries(
+      [{ summary: job({ billed: 500, excluded: [{ kind: "facturado", currency: "USD", amount: 10 }] }), date: "2026-11-05" }],
+      "UYU",
+      convert,
+    );
+    expect(totals.billed).toBe(500);
+    expect(totals.unconverted).toEqual([{ kind: "facturado", currency: "USD", amount: 10 }]);
   });
 
   it("leaves out what has no exchange rate and says how much, never 1:1", () => {

@@ -99,10 +99,12 @@ export type ProjectSummaryInput = {
   technicianDocumentIds?: ReadonlySet<string> | null;
   /** Converts amounts in another currency; without it they are all left out. */
   fx?: ProjectSummaryFx | null;
+  /** Confirmed invoices with no rate into the job's currency (project_quote_billing_summary): not in `billed`. */
+  billedPendingRate?: { currency: string; amount: number }[];
 };
 
 export type ProjectSummaryExclusion = {
-  kind: "gastos" | "tecnicos";
+  kind: "gastos" | "tecnicos" | "facturado";
   currency: string;
   amount: number;
 };
@@ -167,6 +169,7 @@ export function computeProjectSummary(input: ProjectSummaryInput): ProjectSummar
   const { currency } = input;
   const excluded: ProjectSummaryExclusion[] = [];
   const converted: ProjectSummaryExclusion[] = [];
+  for (const item of input.billedPendingRate ?? []) addExclusion(excluded, "facturado", item.currency, item.amount);
 
   /** The amount in the job's currency, recording a conversion; null (and listed) without a rate. */
   const inJobCurrency = (
@@ -253,8 +256,17 @@ export type ProjectSummaryRows = {
   currency: string;
   /** projects.quoted_amount. */
   projectQuotedAmount: number | null;
-  /** The job's rows of project_quote_billing_summary (placeholder included). */
-  quoteBilling: { quoted_amount: number | string | null; billed_amount: number | string }[];
+  /**
+   * The job's rows of project_quote_billing_summary (placeholder included);
+   * null when they could not be read: cotizado and facturado are then unknown.
+   */
+  quoteBilling:
+    | {
+        quoted_amount: number | string | null;
+        billed_amount: number | string;
+        billed_pending_rate?: { currency: string; amount: number | string }[] | null;
+      }[]
+    | null;
   /** Its direct cost documents and allocation shares, net; null when unreadable. */
   costs:
     | {
@@ -283,10 +295,20 @@ export type ProjectSummaryRows = {
 };
 
 export function projectSummaryFromRows(rows: ProjectSummaryRows): ProjectSummary {
+  const billing = rows.quoteBilling;
+  const pending = new Map<string, number>();
+  for (const quote of billing ?? []) {
+    for (const item of quote.billed_pending_rate ?? []) {
+      pending.set(item.currency, (pending.get(item.currency) ?? 0) + Number(item.amount));
+    }
+  }
   return computeProjectSummary({
     currency: rows.currency,
-    quoted: quotedTotal(rows.quoteBilling, rows.projectQuotedAmount),
-    billed: round2(rows.quoteBilling.reduce((sum, quote) => sum + Number(quote.billed_amount), 0)),
+    quoted: billing === null ? null : quotedTotal(billing, rows.projectQuotedAmount),
+    billed: billing === null ? null : round2(billing.reduce((sum, quote) => sum + Number(quote.billed_amount), 0)),
+    billedPendingRate: [...pending.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([currency, amount]) => ({ currency, amount })),
     costs:
       rows.costs === null
         ? null
@@ -317,8 +339,9 @@ export function projectSummaryFromRows(rows: ProjectSummaryRows): ProjectSummary
 /**
  * Several jobs added up (a client, a business area, a month, the company), in
  * one currency -- the company's. Every job figure converts from the job's
- * currency, and what the job's own cards left out for being in another
- * currency (`excluded`) converts from that one, so here it does count.
+ * currency (with the rate of the job's date). What the job's own cards left
+ * out (`excluded`: no rate on its document's date) stays out here too and is
+ * listed in `unconverted`, unless it is already in the totals' currency.
  *
  * What has no exchange rate is left out and listed in `unconverted`; a job
  * with an unknown figure (a failed read) is left out of that figure and counted
@@ -355,6 +378,12 @@ export function totalProjectSummaries(
   let converted = false;
   let unknownJobs = 0;
 
+  const addUnconverted = (kind: keyof typeof sums, from: string, amount: number) => {
+    const existing = unconverted.find((item) => item.kind === kind && item.currency === from);
+    if (existing) existing.amount = round2(existing.amount + amount);
+    else unconverted.push({ kind, currency: from, amount: round2(amount) });
+  };
+
   const add = (kind: keyof typeof sums, amount: number, from: string, date: string) => {
     if (amount === 0) return;
     if (!from || from === currency) {
@@ -363,9 +392,7 @@ export function totalProjectSummaries(
     }
     const value = convert(amount, from, date);
     if (value === null) {
-      const existing = unconverted.find((item) => item.kind === kind && item.currency === from);
-      if (existing) existing.amount = round2(existing.amount + amount);
-      else unconverted.push({ kind, currency: from, amount: round2(amount) });
+      addUnconverted(kind, from, amount);
       return;
     }
     converted = true;
@@ -381,7 +408,14 @@ export function totalProjectSummaries(
     add("tecnicos", summary.technicians ?? 0, summary.currency, date);
     // Already converted inside the job's figures (with each document's rate).
     if ((summary.converted ?? []).length > 0) converted = true;
-    for (const item of summary.excluded) add(item.kind, item.amount, item.currency, date);
+    // What the job's cards left out had no rate on its own document's date:
+    // it stays out here too (unless it is already in the totals' currency),
+    // never retried with the job's date -- the total would count what the
+    // job's card says is pending.
+    for (const item of summary.excluded) {
+      if (item.currency === currency) sums[item.kind] += item.amount;
+      else addUnconverted(item.kind, item.currency, item.amount);
+    }
   }
 
   const billed = round2(sums.facturado);

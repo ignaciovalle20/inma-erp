@@ -144,11 +144,12 @@ export default async function ProjectDetailPage({
   // each one issues), and the checklist + notes timeline: a failed read is
   // said on screen, never shown as an empty section ("no technician worked
   // on this job", "no notes").
-  const [costsRead, quotes, quoteBilling, salesRead, technicianRead, linkedDocsRead, logRead, ratesRead] = await Promise.all([
+  const [costsRead, quotes, billingRead, salesRead, technicianRead, linkedDocsRead, logRead, ratesRead] = await Promise.all([
     // A failed read shows "—" in Gastos and the margin, never a lower total.
     settle(getProjectCosts(id, projectId)),
     getProjectQuotes(id, projectId),
-    getQuoteBilling(id, projectId),
+    // Same for what is billed: "—" in cotizado, facturado and margen.
+    settle(getQuoteBilling(id, projectId)),
     settle(getProjectSalesDocuments(id, projectId)),
     settle(Promise.all([getTechnicianCharges(id, { projectId }), getPersonnel(id)])),
     // Facturas / boletas linked to any technician charge: they count in
@@ -199,6 +200,8 @@ export default async function ProjectDetailPage({
   // number can be allocated) is not a real quote number: hidden from the
   // badges, and from the billing table once it holds nothing.
   const realQuotes = quotes.filter((quote) => !quote.placeholder);
+  const billingReadFailed = !billingRead.ok;
+  const quoteBilling = billingRead.ok ? billingRead.value : [];
   const billingRows = quoteBilling
     .filter((row) => !row.placeholder)
     .sort((a, b) => a.quote_number.localeCompare(b.quote_number));
@@ -214,7 +217,7 @@ export default async function ProjectDetailPage({
   const summary = projectSummaryFromRows({
     currency: projectCurrency,
     projectQuotedAmount: project.quoted_amount,
-    quoteBilling,
+    quoteBilling: billingReadFailed ? null : quoteBilling,
     // A failed read shows "—" in Gastos, Técnicos and the margin.
     costs: costsRead.ok ? costs : null,
     technicianCharges: technicianReadFailed ? null : technicianCharges,
@@ -226,7 +229,7 @@ export default async function ProjectDetailPage({
         }
       : null,
   });
-  const EXCLUDED_KIND_LABEL = { gastos: "gastos", tecnicos: "técnicos" } as const;
+  const EXCLUDED_KIND_LABEL = { gastos: "gastos", tecnicos: "técnicos", facturado: "facturado" } as const;
 
   // Where this page was opened from, and this page itself as the way back of
   // the ones it opens (with that origin, so coming back keeps it).
@@ -297,6 +300,7 @@ export default async function ProjectDetailPage({
           <h2 className="text-[12.5px] font-semibold uppercase tracking-[0.08em] text-[var(--color-muted)]">
             Facturado vs. cotizado
           </h2>
+          {billingReadFailed ? null : (
           <span className="text-[12.5px] text-[var(--color-ink-2)]">
             <Money value={billingTotals.billed} currency={projectCurrency} showCurrency={false} /> de{" "}
             {billingTotals.quoted === null ? (
@@ -314,8 +318,22 @@ export default async function ProjectDetailPage({
                 (+<Money value={billingTotals.suggested} currency={projectCurrency} showCurrency={false} /> sugerido sin confirmar)
               </span>
             ) : null}
+            {billingTotals.pendingRate.length > 0 ? (
+              <span className="ml-1.5 text-[var(--color-warning-ink)]">
+                (+{" "}
+                {billingTotals.pendingRate.map((item, index) => (
+                  <span key={item.currency}>
+                    {index > 0 ? "; " : ""}
+                    <Money value={item.amount} currency={item.currency} />
+                  </span>
+                ))}{" "}
+                con tipo de cambio pendiente, no sumado)
+              </span>
+            ) : null}
           </span>
+          )}
         </div>
+        {billingReadFailed ? <DataIncompleteBanner details={["lo cotizado y facturado de este trabajo"]} /> : null}
         {billingRows.length === 0 ? null : (
           <TableCard>
             <thead>
