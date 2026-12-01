@@ -40,6 +40,9 @@ import { BulkMarkBar, VoidBeforeStartButton } from "./history-tools";
 import { DeleteServiceSection } from "./delete-service";
 import { getServiceDeletionBlockers } from "@/lib/recurringServiceDeletionLoader";
 import { deletionConfirmText, groupDeletionBlockers } from "@/lib/recurringServiceDeletion";
+import { createClient } from "@/lib/supabase/server";
+import { loadPeriodRecalcPreview } from "@/lib/recurringPeriodRecalc";
+import { PeriodRecalcSection } from "./period-recalc";
 
 const MONTH_NAMES = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -84,9 +87,10 @@ export default async function RecurringServiceDetailPage({
     redirect(`/companies/${id}/recurring-services/services`);
   }
 
-  const [costAllocations, deletion] = await Promise.all([
+  const [costAllocations, deletion, recalc] = await Promise.all([
     getCostServiceAllocations(id, { periodIds: costPeriods.map((period) => period.id) }),
     getServiceDeletionBlockers(id, recurringServiceId),
+    createClient().then((supabase) => loadPeriodRecalcPreview(supabase, id, recurringServiceId)),
   ]);
   const allocationsByPeriod = new Map<string, typeof costAllocations>();
   for (const row of costAllocations) {
@@ -233,6 +237,17 @@ export default async function RecurringServiceDetailPage({
               openCount={beforeStart.open.length}
             />
           </div>
+        ) : null}
+        {recalc.preview ? (
+          <PeriodRecalcSection
+            companyId={id}
+            serviceId={service.id}
+            plan={recalc.preview.plan}
+            planWithCollected={recalc.preview.planWithCollected}
+            pools={recalc.preview.pools}
+            poolsWithCollected={recalc.preview.poolsWithCollected}
+            modeLabel={modality}
+          />
         ) : null}
         {toReview > 0 ? (
           <p className="text-[12.5px] text-[var(--color-warning-ink)]">

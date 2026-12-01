@@ -715,6 +715,8 @@ export type RecurringServiceOccurrenceRow = {
   id: string;
   recurring_service_id: string;
   period: string;
+  /** Month (day 1) it was generated for: to invoice / collect (20261130020000). */
+  billing_month: string;
   invoice_due_date: string | null;
   collection_due_date: string | null;
   amount: number;
@@ -754,7 +756,7 @@ export type RecurringServiceOccurrenceRow = {
 export type PendingRecurringServiceOccurrence = RecurringServiceOccurrenceRow;
 
 const OCCURRENCE_COLUMNS =
-  "id, recurring_service_id, period, invoice_due_date, collection_due_date, amount, currency, status, invoiced_at, collected_at, note, sales_document_id, link_review, sales_documents(document_number), recurring_services!inner(company_id, client_id, name, service_type, periodicity, invoicing_mode, due_day, due_month, notes, quote_ref, requires_invoice, clients(name))";
+  "id, recurring_service_id, period, billing_month, invoice_due_date, collection_due_date, amount, currency, status, invoiced_at, collected_at, note, sales_document_id, link_review, sales_documents(document_number), recurring_services!inner(company_id, client_id, name, service_type, periodicity, invoicing_mode, due_day, due_month, notes, quote_ref, requires_invoice, clients(name))";
 
 type OccurrenceFilters = {
   statuses?: RecurringServiceOccurrenceStatus[];
