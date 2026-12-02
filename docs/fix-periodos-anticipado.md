@@ -163,7 +163,7 @@ Son **41 ciclos de 4 servicios**: 37 con el período de la regla vieja y 4 que c
 | Trei Inmobiliaria SPA | Microsoft TREI | 2026-01-05 … 2026-09-05 (9) | 2025-12 … 2026-08 → 2026-01 … 2026-09 | 2542, 2567, 2579, 2610, 2631, 2642, 2648, 2667, 2707 |
 | EBCO S.A. | EBCO QUILLOTA FER MONCK - Mes vencido | 2026-08-05, 2026-09-05 (2) | ver §4.4 | 2626, 2665 |
 
-**EBCO (3 facturados + sus 2 cobrados): resolver a mano.** Ver §4.4: los períodos de EBCO ya son los correctos y la acción no lo toca, ni siquiera con la casilla marcada.
+**EBCO (3 facturados + sus 2 cobrados): sin corrección.** Ver §4.4: sus períodos ya son los correctos. Desde la migración `20261202010000` no aparece en la vista previa.
 
 ### 4.3 Pool de costos MS (Intcomex): reparte por `period`
 
@@ -234,11 +234,15 @@ El resto de la historia de EBCO, para el contexto:
 
 **Mi lectura: no hay que borrar ninguno.** EBCO estuvo 5 meses (jul–nov) y tiene 5 ciclos con períodos jul, ago, sep, oct y nov, cada uno con su factura. Eso es exactamente lo que da anticipado. Lo que está corrido es el **vencimiento** de los 4 primeros: se generaron como vencido y vencen un mes después de su período. El ciclo A es octubre, facturado tarde el 01/11, y el B es noviembre. Si borrás cualquiera, una factura queda sin ciclo y falta un mes.
 
-Por eso la acción lo deja en "Resolver a mano" y no lo toca, ni con la casilla de cobrados. Su `billing_month` (sacado del vencimiento) no coincide con sus períodos. Como el servicio terminó el 30/11, no se van a generar más ciclos y el recuadro solo queda como aviso. Si querés que desaparezca, hay que corregir el vencimiento y el `billing_month` de los 4 ciclos viejos (un mes antes). Hoy no hay pantalla para el `billing_month`; lo dejo como pendiente.
+**Decidido el 02/12: EBCO queda afuera, sin correcciones.** Lo revisé otra vez en dev (copia exacta de prod) y no encontré ningún problema: sus 5 períodos son los que da la regla anticipada dentro de su vigencia y tiene 5 períodos de costo. Lo único que lo hacía aparecer en "Recalcular período" era su `billing_month`, que el backfill sacó del vencimiento corrido.
+
+La migración `20261202010000_recurring_ebco_billing_month.sql` iguala el `billing_month` de sus ciclos a su período. No cambia el período, los vencimientos, los estados, las facturas ni `updated_at`. Solo toca ciclos de ese servicio cuyo período sea el que genera la regla; en una base sin esos ciclos no hace nada.
+
+Verificado en dev: los 5 ciclos quedaron iguales al dump salvo `billing_month`, y EBCO ya no aparece en la vista previa. Sus vencimientos siguen un mes después del período: por eso el ciclo de oct aparece en el tablero de noviembre, como hasta ahora.
 
 ## 5. Cómo usar "Recalcular período" en prod (después del deploy)
 
-1. Desplegá las dos migraciones **en orden** (`20261130020000`, `20261130030000`) y el código. Son aditivas: solo agregan la columna `billing_month` con su backfill.
+1. Desplegá las tres migraciones **en orden** (`20261130020000`, `20261130030000`, `20261202010000`) y el código. Son aditivas: agregan la columna `billing_month` con su backfill, y alinean el de EBCO. Prod también necesita `20261130010000` (otro trabajo de dev, todavía no desplegado).
 2. Entrá a **Servicios recurrentes → Servicios → el servicio** (Microsoft SIMTA, TOTAL GP, TREI). Arriba del historial aparece el recuadro **"Recalcular período"**, solo cuando hay algo que corregir.
 3. Revisá la **vista previa**. Para cada ciclo muestra:
    - el mes para el que se generó;
@@ -256,9 +260,17 @@ Por eso la acción lo deja en "Resolver a mano" y no lo toca, ni con la casilla 
 7. **Pools**: la acción lista con links los pools de licencias a **volver a repartir** (nov y oct; con cobrados, ene–nov) y los que **no hay que tocar**. Andá a cada uno y tocá **"Volver a repartir"**: noviembre sí o sí, ene–sep si lo decidís (§4.3). Hacé los tres servicios primero y recién después los pools, porque cada pool reparte entre todos los servicios.
 8. Con el duplicado borrado, noviembre tiene un solo ciclo por servicio. La próxima vez que corra el matching con Nubox (al importar ventas), ya no lo va a marcar "múltiple".
 
+### Prueba en dev con la copia de prod (01–02/12)
+
+Dev tiene una copia exacta de los datos de prod del 01/12. Ahí ya se usó la acción:
+- **Microsoft SIMTA** y **TREI**: recalculados incluyendo cobrados. Quedaron 12 ciclos cada uno, ene–dic, todos con período = mes de facturación.
+- **Pool de nov**: vuelto a repartir. Quedó Razo 354.141 · SIMTA 334.398 · TREI 277.762 · TOTAL GP 60.468 · idarwin 9.857, igual a la columna "Nov corregido" de §4.3.
+- **TOTAL GP**: todavía sin recalcular. Su parte de nov fue al ciclo duplicado (el único con período nov hasta recalcular); al recalcularlo, el duplicado se borra y esa parte pasa al ciclo que queda. En prod conviene recalcular los tres servicios **antes** de volver a repartir los pools.
+- **EBCO**: fuera de la vista previa (§4.4).
+
 ## 6. Dudas y casos ambiguos
 
-1. **EBCO**: ver §4.4. Mi recomendación es no borrar ninguno de los dos ciclos de noviembre.
+1. **EBCO**: queda sin corrección (§4.4).
 2. **TOTAL GP, factura 2736 (01/11)**: está vinculada al ciclo que vence el 05/10 (octubre). Si en realidad era la de noviembre, octubre no tiene factura y el ciclo de noviembre debería llevar la 2736. Pasa lo mismo que con la 2727 de EBCO: facturas de inicio de mes que pueden ser del mes anterior. No toqué vínculos. Conviene revisarlo en la ficha después de recalcular.
 3. **¿Corrección de configuración o cambio de contrato?** Implementé lo que pediste: cambiar la modalidad ya no crea ciclos, y el período de cada ciclo sale del mes en que se genera, con la modalidad actual. Eso es lo correcto cuando el cambio **corrige una configuración** (MS siempre fue anticipado). Si alguna vez un contrato **cambia de verdad** de vencido a anticipado, el mes del cambio hay que facturarlo dos veces (el mes anterior vencido y el actual anticipado), y ese segundo ciclo no se va a generar solo. Habría que cargarlo a mano. De anticipado a vencido el fix ya hace lo correcto: el mes siguiente no genera nada, porque ese período ya se facturó por adelantado (testeado).
 4. **Supuesto del backfill**: en los mensuales, `billing_month` = mes del vencimiento. Si alguien hubiera corrido a mano el vencimiento de un ciclo a otro mes, ese ciclo quedaría asignado al mes nuevo. En prod no hay ningún caso salvo los de §4, que se explican por el cambio de modalidad. EBCO es el único donde el vencimiento es lo que está corrido (§4.4). Desde ahora `billing_month` lo escribe el generador y no cambia al editar el vencimiento.
