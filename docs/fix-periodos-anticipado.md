@@ -240,6 +240,22 @@ La migración `20261202010000_recurring_ebco_billing_month.sql` iguala el `billi
 
 Verificado en dev: los 5 ciclos quedaron iguales al dump salvo `billing_month`, y EBCO ya no aparece en la vista previa. Sus vencimientos siguen un mes después del período: por eso el ciclo de oct aparece en el tablero de noviembre, como hasta ahora.
 
+## Deploy a prod (02/12/2026)
+
+- **Antes**:
+  - prod tenía 96 migraciones y faltaban exactamente las 4 de este deploy;
+  - el cuerpo de `generate_recurring_service_occurrences_for_month` en prod era idéntico al de `20261020020000` (md5 sin CR);
+  - la vista `project_quote_billing_summary` no la tocó ninguna migración posterior a `20261106032837`;
+  - ninguno de los objetos nuevos existía.
+- **Respaldo**: `G:\INMA-ERP-backups\prod-2026-12-02-periodos`, con las 43 tablas (8.285 filas, cada fila como jsonb de Postgres) y la huella de antes.
+- **Migraciones**: `20261130010000`, `20261130020000`, `20261130030000` y `20261202010000`, aplicadas con `db push --remote` entre las 17:21:38 y las 17:21:44 UTC. Prod quedó con 100.
+- **Después**:
+  - las 43 tablas tienen la misma huella que antes (sin contar `billing_month`): ningún dato cambió y no se tocó ningún `updated_at`;
+  - los 165 ciclos tienen `billing_month`; los mensuales coinciden con su mes de vencimiento, salvo EBCO, que quedó alineado con su período (5/5);
+  - la vista previa sobre prod da **36 filas**: SIMTA, TOTAL GP y TREI, 12 cada uno (6 se recalculan, 3 duplicados se eliminan, 27 cobrados con la casilla). Ni EBCO ni los anuales aparecen.
+- **Código**: `main` en `6d0bde0`, merge `--no-ff` de `dev` (`28d645c`), con el mismo árbol que `dev`. Incluye también los 4 commits anteriores de `dev`: resultado mensual con recurrentes y resumen del trabajo con conversión. Vercel: *Deployment has completed* a las 17:24:13 UTC.
+- **No verificado por mí**: las pantallas con login en prod. "Recalcular período" y "Volver a repartir" los corrés vos (§5).
+
 ## 5. Cómo usar "Recalcular período" en prod (después del deploy)
 
 1. Desplegá las tres migraciones **en orden** (`20261130020000`, `20261130030000`, `20261202010000`) y el código. Son aditivas: agregan la columna `billing_month` con su backfill, y alinean el de EBCO. Prod también necesita `20261130010000` (otro trabajo de dev, todavía no desplegado).
