@@ -578,8 +578,10 @@ async function runCompanyTool(
             total_technicians: summary?.technicians ?? null,
             margin: summary?.margin ?? null,
             margin_pct: summary?.marginPct ?? null,
-            // Amounts in another currency, left out of the totals above.
+            // Amounts in another currency with no exchange rate, left out of the totals above.
             excluded_other_currency: summary?.excluded ?? [],
+            // Amounts in another currency converted into the totals above (as recorded).
+            converted_other_currency: summary?.converted ?? [],
           },
         },
       };

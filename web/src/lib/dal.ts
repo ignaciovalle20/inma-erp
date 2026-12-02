@@ -715,6 +715,8 @@ export type RecurringServiceOccurrenceRow = {
   id: string;
   recurring_service_id: string;
   period: string;
+  /** Month (day 1) it was generated for: to invoice / collect (20261130020000). */
+  billing_month: string;
   invoice_due_date: string | null;
   collection_due_date: string | null;
   amount: number;
@@ -754,7 +756,7 @@ export type RecurringServiceOccurrenceRow = {
 export type PendingRecurringServiceOccurrence = RecurringServiceOccurrenceRow;
 
 const OCCURRENCE_COLUMNS =
-  "id, recurring_service_id, period, invoice_due_date, collection_due_date, amount, currency, status, invoiced_at, collected_at, note, sales_document_id, link_review, sales_documents(document_number), recurring_services!inner(company_id, client_id, name, service_type, periodicity, invoicing_mode, due_day, due_month, notes, quote_ref, requires_invoice, clients(name))";
+  "id, recurring_service_id, period, billing_month, invoice_due_date, collection_due_date, amount, currency, status, invoiced_at, collected_at, note, sales_document_id, link_review, sales_documents(document_number), recurring_services!inner(company_id, client_id, name, service_type, periodicity, invoicing_mode, due_day, due_month, notes, quote_ref, requires_invoice, clients(name))";
 
 type OccurrenceFilters = {
   statuses?: RecurringServiceOccurrenceStatus[];
@@ -2887,6 +2889,8 @@ export type ProjectCostRow = {
   status: CostStatus;
   has_attachment: boolean;
   is_allocated_share: boolean;
+  /** The document's stored rate (company currency per unit of `currency`): converts it in the job's summary. */
+  exchange_rate: number | null;
 };
 
 /**
@@ -2922,7 +2926,7 @@ export async function getProjectCosts(
     selectAll(supabase
       .from("cost_allocations")
       .select(
-        "method, percentage, amount, cost_documents!inner(id, company_id, document_date, currency, category, status, net_amount, total_amount, source_document_type, document_number, suppliers (name))",
+        "method, percentage, amount, cost_documents!inner(id, company_id, document_date, currency, exchange_rate, category, status, net_amount, total_amount, source_document_type, document_number, suppliers (name))",
       )
       .eq("project_id", projectId)
       .eq("cost_documents.company_id", companyId)),
@@ -2942,6 +2946,7 @@ export async function getProjectCosts(
     status: doc.status,
     has_attachment: doc.has_attachment,
     is_allocated_share: false,
+    exchange_rate: doc.exchange_rate ?? null,
   }));
 
   // A failed read of the shares must never pass for "no shares": the job's
@@ -2983,6 +2988,8 @@ export async function getProjectCosts(
       status: document?.status ?? "confirmed",
       has_attachment: false,
       is_allocated_share: true,
+      exchange_rate:
+        document?.exchange_rate === null || document?.exchange_rate === undefined ? null : Number(document.exchange_rate),
     };
   });
 

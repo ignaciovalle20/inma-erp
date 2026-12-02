@@ -309,10 +309,20 @@ export type QuoteBilling = {
   quoted_amount: number | null;
   billed_amount: number;
   suggested_amount: number;
+  /** Null (unknown) while some confirmed invoice has no exchange rate into the job's currency. */
   billed_pct: number | null;
+  /**
+   * Confirmed invoices with no exchange rate into the job's currency, in their
+   * own currency (20261130010000): NOT in billed_amount, shown as pending.
+   */
+  billed_pending_rate: { currency: string; amount: number }[];
 };
 
-/** Billed vs. quoted per quote (project_quote_billing_summary). */
+/**
+ * Billed vs. quoted per quote (project_quote_billing_summary). Throws when the
+ * read fails: a job with nothing billed and one whose billing could not be
+ * read must not look the same (the callers show "—" and say why).
+ */
 export const getQuoteBilling = cache(async (
   companyId: string,
   projectId: string | null,
@@ -324,7 +334,7 @@ export const getQuoteBilling = cache(async (
   const { data, error } = await readAll<QuoteBilling>(() => {
     let query = supabase
       .from("project_quote_billing_summary")
-      .select("project_quote_id, project_id, quote_number, placeholder, quoted_amount, billed_amount, suggested_amount, billed_pct")
+      .select("project_quote_id, project_id, quote_number, placeholder, quoted_amount, billed_amount, suggested_amount, billed_pct, billed_pending_rate")
       .eq("company_id", companyId);
     if (projectId) query = query.eq("project_id", projectId);
     return query as unknown as {
@@ -334,13 +344,20 @@ export const getQuoteBilling = cache(async (
     };
   }, "project_quote_id");
 
-  if (error) console.error(error);
+  if (error) {
+    console.error(error);
+    throw new Error(`No se pudo leer lo facturado de los trabajos: ${error.message}`);
+  }
   return data.map((row) => ({
     ...row,
     quoted_amount: row.quoted_amount === null ? null : Number(row.quoted_amount),
     billed_amount: Number(row.billed_amount),
     suggested_amount: Number(row.suggested_amount),
     billed_pct: row.billed_pct === null ? null : Number(row.billed_pct),
+    billed_pending_rate: (row.billed_pending_rate ?? []).map((item) => ({
+      currency: item.currency,
+      amount: Number(item.amount),
+    })),
   }));
 });
 
@@ -404,17 +421,42 @@ export const getProjectSalesDocuments = cache(async (
 export function projectBillingTotals(
   quotes: QuoteBilling[],
   projectQuotedAmount: number | null,
-): { quoted: number | null; billed: number; suggested: number; pct: number | null } {
+): {
+  quoted: number | null;
+  billed: number;
+  suggested: number;
+  pct: number | null;
+  /** Confirmed invoices with no exchange rate, per currency: not in `billed`. */
+  pendingRate: { currency: string; amount: number }[];
+} {
   const billed = quotes.reduce((sum, q) => sum + q.billed_amount, 0);
   const suggested = quotes.reduce((sum, q) => sum + q.suggested_amount, 0);
   // Same rule as the projects list (lib/projectSummary quotedTotal).
   const quoted = quotedTotal(quotes, projectQuotedAmount);
+  const pendingRate = pendingBilling(quotes);
   return {
     quoted,
     billed,
     suggested,
-    pct: quoted && quoted > 0 ? Math.round((1000 * billed) / quoted) / 10 : null,
+    // A percentage over a partial sum would be understated: unknown instead.
+    pct: pendingRate.length === 0 && quoted && quoted > 0 ? Math.round((1000 * billed) / quoted) / 10 : null,
+    pendingRate,
   };
+}
+
+/** The quotes' pending-rate invoices added up per currency. */
+export function pendingBilling(
+  quotes: { billed_pending_rate?: { currency: string; amount: number | string }[] | null }[],
+): { currency: string; amount: number }[] {
+  const byCurrency = new Map<string, number>();
+  for (const quote of quotes) {
+    for (const item of quote.billed_pending_rate ?? []) {
+      byCurrency.set(item.currency, (byCurrency.get(item.currency) ?? 0) + Number(item.amount));
+    }
+  }
+  return [...byCurrency.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, amount]) => ({ currency, amount: Math.round(amount * 100) / 100 }));
 }
 
 /**
@@ -430,7 +472,9 @@ export async function getAllocationTargets(
   const [periods, services, quotes, projects, clients] = await Promise.all([
     getPeriodSummaries(companyId, { fromMonth: shiftMonth(options.documentMonth, -6) }),
     getRecurringServices(companyId),
-    getQuoteBilling(companyId, null),
+    // A picker of destinations: on a failed read it offers no quotes (as with
+    // the periods above); the job's figures use getQuoteBilling's error.
+    getQuoteBilling(companyId, null).catch((): QuoteBilling[] => []),
     getProjects(companyId),
     getClients(companyId),
   ]);
@@ -541,7 +585,7 @@ export async function describeAllocationTargets(
   const [periods, services, quotes, projects] = await Promise.all([
     getPeriodSummaries(companyId, { ids: periodIds }),
     periodIds.length > 0 ? getRecurringServices(companyId) : Promise.resolve([]),
-    hasQuotes ? getQuoteBilling(companyId, null) : Promise.resolve([]),
+    hasQuotes ? getQuoteBilling(companyId, null).catch((): QuoteBilling[] => []) : Promise.resolve([]),
     hasQuotes ? getProjects(companyId) : Promise.resolve([]),
   ]);
 

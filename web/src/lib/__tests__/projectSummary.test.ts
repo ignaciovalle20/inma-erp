@@ -91,7 +91,7 @@ describe("computeProjectSummary", () => {
     expect(summary.marginPct).toBe(-33.3);
   });
 
-  it("never converts: amounts in another currency are left out and reported", () => {
+  it("without exchange rates (no fx) amounts in another currency are left out and reported, never 1:1", () => {
     const summary = computeProjectSummary(
       input({
         currency: "USD",
@@ -185,12 +185,36 @@ describe("projectSummaryFromRows (job page = report = assistant)", () => {
       margin: 550.3,
       marginPct: 68.8,
       excluded: [],
+      converted: [],
     });
   });
 
   it("falls back to the job's quoted amount and bills zero without quotes", () => {
     const summary = projectSummaryFromRows(rows());
     expect(summary).toMatchObject({ quoted: 900, billed: 0, expenses: 0, technicians: 0, margin: 0, marginPct: null });
+  });
+
+  it("lists invoices with no exchange rate as pending facturado, outside the billed total", () => {
+    const summary = projectSummaryFromRows(
+      rows({
+        currency: "USD",
+        quoteBilling: [
+          { quoted_amount: 1_000, billed_amount: 100, billed_pending_rate: [{ currency: "UYU", amount: "4000" }] },
+          { quoted_amount: null, billed_amount: 0, billed_pending_rate: [{ currency: "UYU", amount: 500 }] },
+        ],
+      }),
+    );
+    expect(summary.billed).toBe(100);
+    expect(summary.excluded).toEqual([{ kind: "facturado", currency: "UYU", amount: 4_500 }]);
+  });
+
+  it("leaves cotizado, facturado and margen unknown (not zero) when the billing could not be read", () => {
+    const summary = projectSummaryFromRows(rows({ quoteBilling: null, costs: [{ id: "c", currency: "CLP", amount: 10 }] }));
+    expect(summary.quoted).toBeNull();
+    expect(summary.billed).toBeNull();
+    expect(summary.expenses).toBe(10);
+    expect(summary.margin).toBeNull();
+    expect(summary.marginPct).toBeNull();
   });
 
   it("leaves gastos, técnicos and margen unknown when the charges or their documents were not read", () => {
@@ -205,6 +229,88 @@ describe("projectSummaryFromRows (job page = report = assistant)", () => {
   });
 });
 
+/**
+ * Bug 2026-11-30: "Resumen del total en Proyectos: no incluye los montos en
+ * dólares". Prod's "Camara nueva madre" (UYU job, Uruguay) carries a 43,23 USD
+ * share of a purchase invoice of 24/11 whose stored rate is 40,21 UYU/USD;
+ * Total gastos left it out ("No incluye montos en otra moneda"). Now it
+ * converts with the document's stored rate (or the snapshot of its date), and
+ * only what has no rate at all stays out, listed as pending.
+ */
+describe("Resumen del proyecto with amounts in dollars (toJobCurrency)", () => {
+  // Snapshot table: 1 USD = 40 UYU in November; nothing for CLP.
+  const fx = {
+    companyCurrency: "UYU",
+    convert: (amount: number, from: string, to: string, date: string) => {
+      if (!date.startsWith("2026-11")) return null;
+      if (from === "USD" && to === "UYU") return amount * 40;
+      if (from === "UYU" && to === "USD") return amount / 40;
+      return null;
+    },
+  };
+
+  it("adds a USD share of a UYU job with its document's stored rate", () => {
+    const summary = projectSummaryFromRows(
+      rows({
+        currency: "UYU",
+        quoteBilling: [{ quoted_amount: 10_000, billed_amount: 10_000 }],
+        costs: [
+          { id: "material", currency: "UYU", amount: 1_000, document_date: "2026-11-02", exchange_rate: null },
+          { id: "camara", currency: "USD", amount: 43.23, document_date: "2026-11-24", exchange_rate: "40.21" },
+        ],
+        fx,
+      }),
+    );
+    expect(summary.expenses).toBe(Math.round((1_000 + 43.23 * 40.21) * 100) / 100); // 2.738,28
+    expect(summary.margin).toBe(Math.round((10_000 - 1_000 - 43.23 * 40.21) * 100) / 100);
+    expect(summary.converted).toEqual([{ kind: "gastos", currency: "USD", amount: 43.23 }]);
+    expect(summary.excluded).toEqual([]);
+  });
+
+  it("uses the snapshot of the date when the document stores no rate, also for technician charges and USD jobs", () => {
+    const uyuJob = projectSummaryFromRows(
+      rows({
+        currency: "UYU",
+        costs: [{ id: "usd", currency: "USD", amount: 10, document_date: "2026-11-10", exchange_rate: null }],
+        technicianCharges: [
+          { cost_document_id: "tc", net_amount: 5, currency: "USD", charge_date: "2026-11-12", document_links: [] },
+        ],
+        fx,
+      }),
+    );
+    expect(uyuJob.expenses).toBe(400);
+    expect(uyuJob.technicians).toBe(200);
+
+    // A USD job in a UYU company: a UYU invoice converts with the snapshot
+    // (its stored rate is UYU per UYU, useless here).
+    const usdJob = projectSummaryFromRows(
+      rows({
+        currency: "USD",
+        costs: [{ id: "uyu", currency: "UYU", amount: 4_000, document_date: "2026-11-10", exchange_rate: 1 }],
+        fx,
+      }),
+    );
+    expect(usdJob.expenses).toBe(100);
+  });
+
+  it("leaves out what has no rate at all, as pending, instead of adding it 1:1 or as zero", () => {
+    const summary = projectSummaryFromRows(
+      rows({
+        currency: "UYU",
+        quoteBilling: [{ quoted_amount: 500, billed_amount: 500 }],
+        costs: [
+          { id: "uyu", currency: "UYU", amount: 100 },
+          { id: "old-usd", currency: "USD", amount: 7, document_date: "2025-01-10", exchange_rate: null },
+        ],
+        fx,
+      }),
+    );
+    expect(summary.expenses).toBe(100);
+    expect(summary.excluded).toEqual([{ kind: "gastos", currency: "USD", amount: 7 }]);
+    expect(summary.converted).toEqual([]);
+  });
+});
+
 describe("totalProjectSummaries (client, area, month, company)", () => {
   const job = (overrides: Partial<ProjectSummary>): ProjectSummary => ({
     currency: "UYU",
@@ -215,6 +321,7 @@ describe("totalProjectSummaries (client, area, month, company)", () => {
     margin: 0,
     marginPct: null,
     excluded: [],
+    converted: [],
     ...overrides,
   });
   // 1 USD = 40 UYU in 2026-10, 50 in 2026-11; no rate for CLP.
@@ -245,7 +352,7 @@ describe("totalProjectSummaries (client, area, month, company)", () => {
     });
   });
 
-  it("converts a job in another currency, and what its cards left out, with the rate of the job's date", () => {
+  it("converts a job in another currency with the rate of the job's date; what its cards left out stays out", () => {
     const totals = totalProjectSummaries(
       [
         { summary: job({ currency: "USD", quoted: 100, billed: 80, expenses: 10, technicians: 5, margin: 65 }), date: "2026-10-05" },
@@ -264,16 +371,45 @@ describe("totalProjectSummaries (client, area, month, company)", () => {
       "UYU",
       convert,
     );
+    // Before 2026-11-30 the excluded USD 20 + 4 were retried with the job's
+    // date (50 UYU/USD) and counted, while the job's own card said "pending".
     expect(totals).toMatchObject({
       quoted: 4_000,
       billed: 13_200,
-      expenses: 400 + 1_000 + 1_000,
-      technicians: 200 + 200,
-      margin: 13_200 - 2_400 - 400,
+      expenses: 400 + 1_000,
+      technicians: 200,
+      margin: 13_200 - 1_400 - 200,
       converted: true,
-      unconverted: [],
+      unconverted: [
+        { kind: "gastos", currency: "USD", amount: 20 },
+        { kind: "tecnicos", currency: "USD", amount: 4 },
+      ],
     });
-    expect(totals.marginPct).toBe(78.8);
+    expect(totals.marginPct).toBe(87.9);
+  });
+
+  it("counts an excluded amount that is already in the totals' currency (a UYU cost of a USD job)", () => {
+    const totals = totalProjectSummaries(
+      [
+        {
+          summary: job({ currency: "USD", billed: 100, expenses: 0, excluded: [{ kind: "gastos", currency: "UYU", amount: 800 }] }),
+          date: "2026-10-05",
+        },
+      ],
+      "UYU",
+      convert,
+    );
+    expect(totals).toMatchObject({ billed: 4_000, expenses: 800, unconverted: [] });
+  });
+
+  it("an invoice with no exchange rate stays out of facturado and is listed, never retried", () => {
+    const totals = totalProjectSummaries(
+      [{ summary: job({ billed: 500, excluded: [{ kind: "facturado", currency: "USD", amount: 10 }] }), date: "2026-11-05" }],
+      "UYU",
+      convert,
+    );
+    expect(totals.billed).toBe(500);
+    expect(totals.unconverted).toEqual([{ kind: "facturado", currency: "USD", amount: 10 }]);
   });
 
   it("leaves out what has no exchange rate and says how much, never 1:1", () => {

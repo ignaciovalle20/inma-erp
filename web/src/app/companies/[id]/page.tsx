@@ -18,6 +18,7 @@ import { Badge } from "@/components/Badge";
 import { DataIncompleteBanner } from "@/components/DataIncompleteBanner";
 import { MONTH_PATTERN, currentMonth } from "@/lib/period";
 import { marginPercent } from "@/lib/margins";
+import { formatAmount } from "@/lib/paymentStatus";
 import { RecurringServicesMonthCard } from "./recurring-services-month-card";
 
 export default async function CompanyDashboardPage({
@@ -58,6 +59,10 @@ export default async function CompanyDashboardPage({
   const { start, end } = monthRange(periodDate);
   const salesHref = `/companies/${id}/sales?from=${start}&to=${end}&voided=exclude`;
   const directCostsHref = `/companies/${id}/costs?from=${start}&to=${end}&classification=direct`;
+  // The recurring part is no sales or cost document, so the lists the cards
+  // open do not show it: say how much it is (its own list is in Resultado mensual).
+  const recurringFooter = (amount: number, what: string) =>
+    Math.abs(amount) >= 0.5 ? `Incluye ${formatAmount(amount)} de ${what} (detalle en Resultado mensual)` : undefined;
 
   const topProjects = [...breakdown.projects]
     .sort((a, b) => b.revenue - a.revenue)
@@ -86,6 +91,7 @@ export default async function CompanyDashboardPage({
           summary={result.summaries.netSales}
           favorableWhen="up"
           proportion={1}
+          footer={recurringFooter(result.recurringRevenue, "servicios recurrentes sin factura")}
         />
         <KpiCard
           label="Costos directos"
@@ -94,6 +100,7 @@ export default async function CompanyDashboardPage({
           href={directCostsHref}
           previousValue={previous?.directCosts}
           summary={result.summaries.directCosts}
+          footer={recurringFooter(result.recurringCosts, "costos de servicios recurrentes")}
           favorableWhen="down"
           proportion={result.netSales !== 0 ? result.directCosts / result.netSales : 0}
         />

@@ -9,6 +9,7 @@ import {
   type ServiceType,
 } from "@/lib/recurringServiceTypes";
 import { companyConfig } from "@/lib/companyConfig";
+import { addMonths, lastDayOf } from "@/lib/recurringPeriods";
 
 type OccurrenceLike = {
   status: string;
@@ -149,29 +150,30 @@ export function boardBadge(status: string): {
 // Month board (the Planner replacement)
 // ---------------------------------------------------------------------
 
-/** "YYYY-MM" shifted by `delta` months. */
+/** "YYYY-MM" shifted by `delta` months (lib/recurringPeriods.ts). */
 export function shiftMonth(month: string, delta: number): string {
-  const [year, m] = month.split("-").map(Number);
-  const date = new Date(Date.UTC(year, m - 1 + delta, 1));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+  return addMonths(month, delta);
 }
 
 /**
  * The month a cycle belongs to on the board: the month it is due in
- * (what you act on that month). That's its due date's month; cycles
- * loaded before due dates were always filled fall back to the same rule
- * the generator uses (anticipado: the period itself; vencido: the month
- * after; annual, keyed by its anniversary month: anticipado that month,
- * vencido the month the year ends -- the due month 11 or 12 months on).
+ * (what you act on that month). That's its due date's month, else the
+ * month it was generated for (billing_month, 20261130020000); older rows
+ * without either fall back to the generator's rule (anticipado: the period
+ * itself; vencido: the month after; annual, keyed by its anniversary month:
+ * anticipado that month, vencido the month the year ends -- the due month
+ * 11 or 12 months on).
  */
 export function boardMonthOf(occurrence: {
   invoice_due_date: string | null;
+  billing_month?: string | null;
   period: string;
   service_periodicity: string;
   service_invoicing_mode: string;
   service_due_month: number | null;
 }): string {
   if (occurrence.invoice_due_date) return occurrence.invoice_due_date.slice(0, 7);
+  if (occurrence.billing_month) return occurrence.billing_month.slice(0, 7);
   const periodMonth = occurrence.period.slice(0, 7);
   if (occurrence.service_periodicity === "annual") {
     if (occurrence.service_invoicing_mode !== "arrears") return periodMonth;
@@ -392,10 +394,7 @@ export function debtByClient<
  * service the twelve months from its anniversary month.
  */
 export function periodEnd(period: string, periodicity: string): string {
-  const [year, month] = period.split("-").map(Number);
-  const end =
-    periodicity === "annual" ? new Date(Date.UTC(year + 1, month - 1, 0)) : new Date(Date.UTC(year, month, 0));
-  return end.toISOString().slice(0, 10);
+  return lastDayOf(addMonths(period, periodicity === "annual" ? 11 : 0));
 }
 
 /**

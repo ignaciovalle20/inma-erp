@@ -299,9 +299,31 @@ type RecurringLedgerRow = {
   areaId: string | null;
   revenue: FxAmount;
   costs: FxAmount[];
+  /** What the row is, for the drill-down list of the month (getRecurringMonthDetail). */
+  source: RecurringLedgerSource;
+};
+
+/**
+ * Where a ledger row comes from: a sale cycle, a cost period of a service, or
+ * an MS pool share. Only for showing the row; the figures above are the math.
+ */
+export type RecurringLedgerSource = {
+  kind: "cycle" | "cost_period" | "pool_share";
+  serviceId: string | null;
+  serviceName: string | null;
+  clientName: string | null;
+  /** The cycle's / cost period's / pool's own period ("YYYY-MM-DD"). */
+  period: string;
+  /** The cycle's state (invoiced / collected); null for costs. */
+  status: string | null;
+  /** True when the cycle is billed with invoices: its revenue is in those sales documents. */
+  billedWithInvoice: boolean;
 };
 
 type RecurringOccurrenceRecord = {
+  id?: string;
+  status?: string;
+  recurring_service_id?: string;
   amount: number | string;
   currency: string;
   exchange_rate?: number | string | null;
@@ -333,14 +355,32 @@ type RecurringServiceRecord = {
   client_id: string;
   business_area_id: string | null;
   uses_cost_pool: boolean;
+  /** Only to name the row in the drill-down. */
+  name?: string | null;
+  clients?: { name: string | null } | { name: string | null }[] | null;
 };
 
+function serviceSource(
+  service: RecurringServiceRecord | null,
+  serviceId: string | null | undefined,
+): Pick<RecurringLedgerSource, "serviceId" | "serviceName" | "clientName"> {
+  return {
+    serviceId: serviceId ?? null,
+    serviceName: service?.name ?? null,
+    clientName: firstOf(service?.clients)?.name ?? null,
+  };
+}
+
+// recurring_services' name and client name only label the drill-down rows.
+const SERVICE_COLUMNS = "client_id, business_area_id, uses_cost_pool, name, clients(name)";
+
 const RECURRING_LEDGER_COLUMNS =
-  "amount, currency, exchange_rate, period, invoiced_at, invoice_due_date, sales_document_id, sales_documents(document_date, recognized_period), sales_allocations(status, sales_documents(document_date, recognized_period, voided)), recurring_services!inner(company_id, client_id, business_area_id, uses_cost_pool)";
+  `id, status, recurring_service_id, amount, currency, exchange_rate, period, invoiced_at, invoice_due_date, sales_document_id, sales_documents(document_date, recognized_period), sales_allocations(status, sales_documents(document_date, recognized_period, voided)), recurring_services!inner(company_id, ${SERVICE_COLUMNS})`;
 
 type CostPeriodDocument = { currency: string; exchange_rate?: number | string | null; document_date: string };
 
 type RecurringCostPeriodRecord = {
+  recurring_service_id?: string;
   period: string;
   expected_amount: number | string;
   currency: string;
@@ -352,7 +392,7 @@ type RecurringCostPeriodRecord = {
 };
 
 const RECURRING_COST_PERIOD_COLUMNS =
-  "period, expected_amount, currency, exchange_rate, recurring_services!inner(company_id, client_id, business_area_id, uses_cost_pool), cost_service_allocations(amount, status, cost_documents(currency, exchange_rate, document_date))";
+  `recurring_service_id, period, expected_amount, currency, exchange_rate, recurring_services!inner(company_id, ${SERVICE_COLUMNS}), cost_service_allocations(amount, status, cost_documents(currency, exchange_rate, document_date))`;
 
 /**
  * A cost document's part that is still a general cost: its net minus what
@@ -410,6 +450,13 @@ function toCostPeriodLedgerRows(records: RecurringCostPeriodRecord[]): Recurring
       areaId: service.business_area_id,
       revenue: { amount: 0, currency: record.currency, rate: record.exchange_rate ?? null, month, date: record.period },
       costs,
+      source: {
+        kind: "cost_period",
+        ...serviceSource(service, record.recurring_service_id),
+        period: record.period,
+        status: null,
+        billedWithInvoice: false,
+      },
     });
   }
   return rows;
@@ -459,6 +506,13 @@ function toRecurringLedgerRows(records: RecurringOccurrenceRecord[]): RecurringL
       areaId: service.business_area_id,
       revenue: { ...own, amount: invoice ? 0 : Number(record.amount ?? 0) },
       costs: [],
+      source: {
+        kind: "cycle",
+        ...serviceSource(service, record.recurring_service_id),
+        period: record.period,
+        status: record.status ?? null,
+        billedWithInvoice: Boolean(invoice),
+      },
     });
   }
   return rows;
@@ -471,14 +525,16 @@ type PoolShareRecord = {
     | { company_id: string; period: string; exchange_rate: number | string | null }
     | { company_id: string; period: string; exchange_rate: number | string | null }[]
     | null;
-  recurring_service_occurrences:
-    | { recurring_services: RecurringServiceRecord | RecurringServiceRecord[] | null }
-    | { recurring_services: RecurringServiceRecord | RecurringServiceRecord[] | null }[]
-    | null;
+  recurring_service_occurrences: PoolShareOccurrence | PoolShareOccurrence[] | null;
+};
+
+type PoolShareOccurrence = {
+  recurring_service_id?: string;
+  recurring_services: RecurringServiceRecord | RecurringServiceRecord[] | null;
 };
 
 const POOL_SHARE_COLUMNS =
-  "allocated_amount, currency, recurring_service_cost_pools!inner(company_id, period, exchange_rate), recurring_service_occurrences!inner(recurring_services(client_id, business_area_id, uses_cost_pool))";
+  `allocated_amount, currency, recurring_service_cost_pools!inner(company_id, period, exchange_rate), recurring_service_occurrences!inner(recurring_service_id, recurring_services(${SERVICE_COLUMNS}))`;
 
 /**
  * The MS licenses pool's cost (fix-math 2026-11, point 1): each share in the
@@ -505,6 +561,13 @@ function toPoolShareLedgerRows(records: PoolShareRecord[]): RecurringLedgerRow[]
       areaId: service?.business_area_id ?? null,
       revenue: { amount: 0, currency: record.currency, rate: pool.exchange_rate ?? null, month, date: pool.period },
       costs: [{ amount, currency: record.currency, rate: pool.exchange_rate ?? null, month, date: pool.period }],
+      source: {
+        kind: "pool_share",
+        ...serviceSource(service, occurrence?.recurring_service_id),
+        period: pool.period,
+        status: null,
+        billedWithInvoice: false,
+      },
     });
   }
   return rows;
@@ -778,6 +841,99 @@ export async function computeMonthlyResult(
       fx.summarize([...directCostAmounts, ...recurringCostAmounts]),
       fx.summarize([...generalCostAmounts, ...personnelAmounts]),
     ),
+  };
+}
+
+/** One figure of the recurring drill-down: a cycle's revenue or one cost of a service. */
+export type RecurringMonthLine = RecurringLedgerSource & {
+  amount: number;
+  currency: string;
+  /** In the company's currency, with the very rate the report used; null when there is none. */
+  converted: number | null;
+};
+
+export type RecurringMonthDetail = {
+  currency: string;
+  /** Cycles whose revenue counts on their own (no invoice): Σ converted = MonthlyResult.recurringRevenue. */
+  revenue: RecurringMonthLine[];
+  /** Services' costs of the month: Σ converted = MonthlyResult.recurringCosts. */
+  costs: RecurringMonthLine[];
+  revenueTotal: number;
+  costTotal: number;
+  /** Cycles of the month billed with invoices: their revenue is in those sales documents, not here. */
+  billedWithInvoice: RecurringLedgerSource[];
+  currencyConversionPending: boolean;
+  hasError: boolean;
+  errors: string[];
+};
+
+/**
+ * The drill-down of the recurring part of a month (the "Servicios
+ * recurrentes" rows of the monthly result): every cycle and cost the report
+ * added, from the same ledger (recurringLedgerQuery) and with the same rates,
+ * so its totals are exactly MonthlyResult.recurringRevenue / recurringCosts.
+ * The sales list cannot show them: a cycle without an invoice is no sales
+ * document.
+ */
+export async function getRecurringMonthDetail(
+  companyId: string,
+  period: string,
+): Promise<RecurringMonthDetail> {
+  const empty: RecurringMonthDetail = {
+    currency: "?",
+    revenue: [],
+    costs: [],
+    revenueTotal: 0,
+    costTotal: 0,
+    billedWithInvoice: [],
+    currencyConversionPending: false,
+    hasError: false,
+    errors: [],
+  };
+  const user = await getSession();
+  if (!user) return empty;
+
+  const supabase = await createClient();
+  const monthStartStr = monthKey(period);
+  const [{ data: companyRow, error: companyError }, { data: ledger, error: ledgerError }] = await Promise.all([
+    supabase.from("companies").select("currency").eq("id", companyId).maybeSingle(),
+    recurringLedgerQuery(supabase, companyId),
+  ]);
+  const errors = failedQueries({ "la empresa": companyError, "los servicios recurrentes": ledgerError });
+  const currency = (companyRow?.currency ?? "?") as string;
+
+  const rows = (ledger ?? []).filter((row) => row.month === monthStartStr);
+  const revenueAmounts = ledgerRevenue(rows);
+  const costAmounts = rows.flatMap((row) => row.costs);
+  const fx = await createConverter(currency, [...revenueAmounts, ...costAmounts]);
+
+  const line = (row: RecurringLedgerRow, amount: FxAmount): RecurringMonthLine => ({
+    ...row.source,
+    amount: amount.amount,
+    currency: amount.currency,
+    converted: fx.convertOrNull(amount),
+  });
+  const byName = (a: RecurringMonthLine, b: RecurringMonthLine) =>
+    (a.clientName ?? "").localeCompare(b.clientName ?? "", "es") ||
+    (a.serviceName ?? "").localeCompare(b.serviceName ?? "", "es");
+
+  const revenue = rows.filter((row) => row.revenue.amount !== 0).map((row) => line(row, row.revenue)).sort(byName);
+  const costs = rows
+    .flatMap((row) => row.costs.filter((amount) => amount.amount !== 0).map((amount) => line(row, amount)))
+    .sort(byName);
+
+  return {
+    currency,
+    revenue,
+    costs,
+    revenueTotal: fx.sum(revenueAmounts),
+    costTotal: fx.sum(costAmounts),
+    billedWithInvoice: rows
+      .filter((row) => row.source.kind === "cycle" && row.source.billedWithInvoice)
+      .map((row) => row.source),
+    currencyConversionPending: fx.pendingMonths.size > 0,
+    hasError: errors.length > 0,
+    errors,
   };
 }
 

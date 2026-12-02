@@ -19,6 +19,8 @@ import { getProjectSalesDocuments, getQuoteBilling, projectBillingTotals } from 
 import { PAYMENT_STATUS_LABEL, documentLabel, paymentStatus } from "@/lib/technicians";
 import { companyConfig } from "@/lib/companyConfig";
 import { projectSummaryFromRows } from "@/lib/projectSummary";
+import { getRateTable } from "@/lib/exchangeRates";
+import { convertOn } from "@/lib/multiCurrency";
 import { PageHeader } from "@/components/PageHeader";
 import { LinkButton } from "@/components/Button";
 import { Money, formatAmount } from "@/components/Money";
@@ -142,11 +144,12 @@ export default async function ProjectDetailPage({
   // each one issues), and the checklist + notes timeline: a failed read is
   // said on screen, never shown as an empty section ("no technician worked
   // on this job", "no notes").
-  const [costsRead, quotes, quoteBilling, salesRead, technicianRead, linkedDocsRead, logRead] = await Promise.all([
+  const [costsRead, quotes, billingRead, salesRead, technicianRead, linkedDocsRead, logRead, ratesRead] = await Promise.all([
     // A failed read shows "—" in Gastos and the margin, never a lower total.
     settle(getProjectCosts(id, projectId)),
     getProjectQuotes(id, projectId),
-    getQuoteBilling(id, projectId),
+    // Same for what is billed: "—" in cotizado, facturado and margen.
+    settle(getQuoteBilling(id, projectId)),
     settle(getProjectSalesDocuments(id, projectId)),
     settle(Promise.all([getTechnicianCharges(id, { projectId }), getPersonnel(id)])),
     // Facturas / boletas linked to any technician charge: they count in
@@ -159,6 +162,10 @@ export default async function ProjectDetailPage({
         getCompanyMemberNames(id),
       ]),
     ),
+    // Snapshot rates: a gasto or cargo in another currency converts into the
+    // job's (lib/projectSummary toJobCurrency). Without them it is listed as
+    // "tipo de cambio pendiente", never added 1:1.
+    settle(getRateTable()),
   ]);
 
   const costs = costsRead.ok ? costsRead.value : [];
@@ -193,6 +200,8 @@ export default async function ProjectDetailPage({
   // number can be allocated) is not a real quote number: hidden from the
   // badges, and from the billing table once it holds nothing.
   const realQuotes = quotes.filter((quote) => !quote.placeholder);
+  const billingReadFailed = !billingRead.ok;
+  const quoteBilling = billingRead.ok ? billingRead.value : [];
   const billingRows = quoteBilling
     .filter((row) => !row.placeholder)
     .sort((a, b) => a.quote_number.localeCompare(b.quote_number));
@@ -208,13 +217,19 @@ export default async function ProjectDetailPage({
   const summary = projectSummaryFromRows({
     currency: projectCurrency,
     projectQuotedAmount: project.quoted_amount,
-    quoteBilling,
+    quoteBilling: billingReadFailed ? null : quoteBilling,
     // A failed read shows "—" in Gastos, Técnicos and the margin.
     costs: costsRead.ok ? costs : null,
     technicianCharges: technicianReadFailed ? null : technicianCharges,
     technicianDocumentIds: linkedDocsRead.ok ? linkedDocsRead.value : null,
+    fx: ratesRead.ok
+      ? {
+          companyCurrency: currency,
+          convert: (amount, from, to, date) => convertOn(ratesRead.value, amount, from, to, date),
+        }
+      : null,
   });
-  const EXCLUDED_KIND_LABEL = { gastos: "gastos", tecnicos: "técnicos" } as const;
+  const EXCLUDED_KIND_LABEL = { gastos: "gastos", tecnicos: "técnicos", facturado: "facturado" } as const;
 
   // Where this page was opened from, and this page itself as the way back of
   // the ones it opens (with that origin, so coming back keeps it).
@@ -285,6 +300,7 @@ export default async function ProjectDetailPage({
           <h2 className="text-[12.5px] font-semibold uppercase tracking-[0.08em] text-[var(--color-muted)]">
             Facturado vs. cotizado
           </h2>
+          {billingReadFailed ? null : (
           <span className="text-[12.5px] text-[var(--color-ink-2)]">
             <Money value={billingTotals.billed} currency={projectCurrency} showCurrency={false} /> de{" "}
             {billingTotals.quoted === null ? (
@@ -302,8 +318,22 @@ export default async function ProjectDetailPage({
                 (+<Money value={billingTotals.suggested} currency={projectCurrency} showCurrency={false} /> sugerido sin confirmar)
               </span>
             ) : null}
+            {billingTotals.pendingRate.length > 0 ? (
+              <span className="ml-1.5 text-[var(--color-warning-ink)]">
+                (+{" "}
+                {billingTotals.pendingRate.map((item, index) => (
+                  <span key={item.currency}>
+                    {index > 0 ? "; " : ""}
+                    <Money value={item.amount} currency={item.currency} />
+                  </span>
+                ))}{" "}
+                con tipo de cambio pendiente, no sumado)
+              </span>
+            ) : null}
           </span>
+          )}
         </div>
+        {billingReadFailed ? <DataIncompleteBanner details={["lo cotizado y facturado de este trabajo"]} /> : null}
         {billingRows.length === 0 ? null : (
           <TableCard>
             <thead>
@@ -424,9 +454,21 @@ export default async function ProjectDetailPage({
             </span>
           </div>
         </div>
+        {summary.converted.length > 0 ? (
+          <p className="text-[11.5px] text-[var(--color-muted)]">
+            Incluye montos en otra moneda convertidos a {projectCurrency} con el tipo de cambio de cada documento:{" "}
+            {summary.converted.map((item, index) => (
+              <span key={`${item.kind}-${item.currency}`}>
+                {index > 0 ? "; " : ""}
+                {EXCLUDED_KIND_LABEL[item.kind]} <Money value={item.amount} currency={item.currency} />
+              </span>
+            ))}
+            .
+          </p>
+        ) : null}
         {summary.excluded.length > 0 ? (
           <p className="text-[11.5px] text-[var(--color-warning-ink)]">
-            No incluye montos en otra moneda:{" "}
+            Tipo de cambio pendiente, no sumado en los totales:{" "}
             {summary.excluded.map((item, index) => (
               <span key={`${item.kind}-${item.currency}`}>
                 {index > 0 ? "; " : ""}

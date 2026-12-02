@@ -121,7 +121,7 @@ function ProjectTable({ rows, companyCurrency }: { rows: ProfitabilityProjectRow
               </Link>
               {summary.excluded.length > 0 ? (
                 <span className="block text-[11px] font-normal text-[var(--color-warning-ink)]">
-                  No incluye montos en otra moneda:{" "}
+                  Tipo de cambio pendiente, no sumado:{" "}
                   {summary.excluded.map((item, index) => (
                     <span key={`${item.kind}-${item.currency}`}>
                       {index > 0 ? "; " : ""}
