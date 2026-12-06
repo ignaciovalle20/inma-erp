@@ -68,7 +68,9 @@ La sincronización queda activa. Para eliminarlas en una entrega futura:
 
 ## Cotizaciones "Sin número" (placeholder)
 
-No aparecen en: badges y conteo del trabajo, tablero kanban, asistente IA (`getProjectQuotesByProject` / `getProjectQuotes` las filtran), búsqueda de trabajos, ni la tabla "Facturado vs. cotizado" (lo facturado sin cotización se muestra en una línea aparte). En el editor de la factura se ofrecen como el trabajo ("Trabajo sin cotización"); un trabajo sin ninguna cotización también aparece y la interna se crea al guardar. No hay export ni reporte de cotizaciones.
+No aparecen en: badges y conteo del trabajo, tablero kanban, asistente IA (`getProjectQuotesByProject` / `getProjectQuotes` las filtran), búsqueda de trabajos, ni la tabla "Facturado vs. cotizado" (lo facturado a la interna se muestra en una línea aparte: "Facturado al trabajo sin cotización", o "Facturado al trabajo completo" si el trabajo tiene cotizaciones). En el editor de la factura se ofrecen como el trabajo: "Trabajo sin cotización" o, si tiene cotizaciones, "Trabajo completo (sin separar por cotización)"; un trabajo sin interna también aparece y se crea al guardar (`project_job_quote_id`). No hay export ni reporte de cotizaciones.
+
+**Desde `20261206010000`:** cada cotización real guarda su propio monto (`create_project_with_quote` lo guarda en la primera; se edita en la ficha, columna "Cotizado"). Un trabajo con cotizaciones reales tiene `projects.quoted_amount` = suma de los montos de sus cotizaciones (trigger `project_quotes_sync_project_quoted_amount`; en "Editar trabajo" queda solo lectura); sin cotizaciones reales se edita a mano y la vista se lo presta a la interna. La interna de un trabajo con cotizaciones es "Trabajo completo": una cotización nueva solo se lleva lo de la interna si es la primera real del trabajo. La venta sin factura elige destino (`create_manual_sale_without_invoice(..., p_project_quote_id)`): una cotización del trabajo o, con null, el trabajo completo.
 
 ## Pantallas
 

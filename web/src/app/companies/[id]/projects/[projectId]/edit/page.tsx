@@ -6,6 +6,7 @@ import {
   getClients,
   getBusinessAreas,
   projectHasMovements,
+  getProjectQuotes,
 } from "@/lib/dal";
 import { companyConfig } from "@/lib/companyConfig";
 import { PROJECT_CURRENCY_LOCKED_MESSAGE, projectCurrencyChoice } from "@/lib/projectCurrency";
@@ -42,10 +43,11 @@ export default async function EditProjectPage({
     redirect(`/companies/${id}/projects`);
   }
 
-  const [clients, areas, hasMovements] = await Promise.all([
+  const [clients, areas, hasMovements, quotes] = await Promise.all([
     getClients(id),
     getBusinessAreas(id),
     projectHasMovements(projectId),
+    getProjectQuotes(id, projectId),
   ]);
   const currencyChoice = projectCurrencyChoice(companyConfig(membership.company), project.currency);
 
@@ -71,6 +73,7 @@ export default async function EditProjectPage({
           areas={areaOptions}
           currencyChoice={currencyChoice}
           currencyLockedReason={hasMovements ? PROJECT_CURRENCY_LOCKED_MESSAGE : null}
+          quotedFromQuotes={quotes.length > 0}
           backHref={back.href}
         />
       </Card>

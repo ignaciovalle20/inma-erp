@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getCompanyForEdit } from "@/lib/dal";
+import { WHOLE_JOB_VALUE } from "./shared";
 
 export type ManualSaleState = {
   error: string | null;
@@ -12,8 +13,12 @@ export type ManualSaleState = {
     net_amount: string;
     tax_amount: string;
     description: string;
+    /** A quote of the job, WHOLE_JOB_VALUE, or "" when the job has no quote. */
+    project_quote_id: string;
   };
 };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * "Registrar venta sin factura" (docs/cambios-flujo-v2.md 4.2): some
@@ -37,6 +42,7 @@ export async function createManualSale(
     net_amount: text("net_amount"),
     tax_amount: text("tax_amount"),
     description: text("description"),
+    project_quote_id: text("project_quote_id"),
   };
 
   const net = Number(values.net_amount);
@@ -51,6 +57,14 @@ export async function createManualSale(
   if (!Number.isFinite(tax) || tax < 0) {
     return { error: "El IVA no puede ser negativo.", values };
   }
+  // "Asignar a": one quote of the job, or the whole job (null: the RPC puts
+  // it on the job's internal quote when the job has quotes). The database
+  // checks the quote is this job's.
+  const target = values.project_quote_id.trim();
+  if (target && target !== WHOLE_JOB_VALUE && !UUID.test(target)) {
+    return { error: "Elegí a qué cotización va la venta.", values };
+  }
+  const projectQuoteId = target && target !== WHOLE_JOB_VALUE ? target : null;
 
   try {
     const membership = await getCompanyForEdit(companyId);
@@ -66,10 +80,14 @@ export async function createManualSale(
       p_net_amount: net,
       p_tax_amount: tax,
       p_description: values.description.trim() || null,
+      p_project_quote_id: projectQuoteId,
     });
 
     if (error) {
       console.error(error);
+      if (error.message?.includes("does not belong to this job")) {
+        return { error: "Esa cotización no es de este trabajo.", values };
+      }
       return { error: error.message, values };
     }
   } catch (thrown) {
@@ -82,5 +100,6 @@ export async function createManualSale(
 
   revalidatePath(`/companies/${companyId}/sales`);
   revalidatePath(`/companies/${companyId}/sales/pending`);
+  revalidatePath(`/companies/${companyId}/projects/${projectId}`);
   redirect(`/companies/${companyId}/projects/${projectId}`);
 }
