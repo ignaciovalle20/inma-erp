@@ -29,6 +29,26 @@ Rama `fix/cotizaciones-monto-y-asignacion` → PR contra `dev`. Migración `2026
 - e2e (`npm run build` + `playwright test e2e/quote-amounts-and-job-allocation.spec.ts`, 4/4): ficha, edición del monto, Editar trabajo solo lectura, venta manual con "Asignar a", link de factura a Asignar.
 - Dev después de la migración: `updated_at` de `projects` y `project_quotes` sin cambios (triggers `set_updated_at` apagados durante el backfill), `sales_allocations` idénticas, 31 cotizaciones originales tomaron el monto del trabajo; las 7 funciones en dev = cuerpos del archivo (md5 sin CR).
 
+## Deploy a prod (2026-12-07)
+
+- Antes: prod tenía las 100 migraciones del repo, menos la `20261206010000`. Los cuerpos de `project_default_quote_id`, `project_quotes_take_over_placeholder`, `create_project_with_quote` (13 args) y `create_manual_sale_without_invoice` (6 args) eran iguales a los del repo (md5 sin CR), y la vista tenía 11 columnas.
+- Respaldo (filas como jsonb text) de `projects`, `project_quotes` y `sales_allocations`, más la huella de las 43 tablas (count + md5 + max(updated_at)), en `G:\INMA-ERP-backups\prod-2026-12-07-cotizaciones\`.
+- `db push --remote=jxkfpkgyvjiyufmfxsfp`: 19:01:48–55 UTC. Las 7 funciones en prod son iguales al archivo.
+- Después: de las 43 tablas solo cambiaron `projects` y `project_quotes`, y solo en `quoted_amount` (ninguna otra columna; ningún `updated_at` tocado).
+  - 33 cotizaciones originales tomaron el monto de su trabajo.
+  - 3 trabajos cambiaron de monto:
+
+    | Trabajo | Antes | Después |
+    |---|---|---|
+    | Sensor y perfil acero porton Tomas | 171.100 | 257.300 |
+    | Cambio de Rack | 449.800 | 929.300 |
+    | Soporte TREI NOV | — | 370.000 (su única cotización, 1798; Total cotizado ya mostraba 370.000) |
+
+  - `sales_allocations` no cambió.
+- Código: `main` `a90e7ca` (merge `--no-ff` de dev `6d453d9`). Vercel: deploy terminado a las 19:03:46 UTC.
+
+**Pendiente del usuario:** en prod, "Sensor y perfil acero porton Tomas" tenía 171.100 (modificado el 03-12), que es justo 48.600 + 49.900 + 36.300 + 36.300. La cotización 1788 tomó ese monto y el total quedó en 257.300. Corregir el monto de la 1788 desde la ficha (Facturado vs. cotizado → 1788 → Editar); el total del trabajo se recalcula solo.
+
 ## Pasos en prod después del deploy
 
 1. **Antes del push**, ver qué trabajos cambian de monto (los que ya tienen alguna cotización con monto propio; el resto queda igual):
