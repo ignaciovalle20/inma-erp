@@ -11,8 +11,9 @@ import { marginPercent } from "@/lib/margins";
  * 2026-11-30 nothing was converted, so every amount in dollars of a peso job
  * was left out of Total gastos / Total técnicos.)
  *
- *   Total cotizado  = the job's quotes (project_quote_billing_summary.quoted_amount,
- *                     the job's quoted_amount when no quote has one).
+ *   Total cotizado  = the job's quotes (project_quote_billing_summary.quoted_amount:
+ *                     each quote its own; the job's quoted_amount only for a
+ *                     job without real quotes, see quotedTotal).
  *   Total facturado = the confirmed sales allocations of its quotes, net
  *                     (project_quote_billing_summary.billed_amount).
  *   Total gastos    = its cost documents and allocation shares, net, without
@@ -34,6 +35,11 @@ import { marginPercent } from "@/lib/margins";
  * list: the sum of project_quote_billing_summary.quoted_amount over its quotes
  * that have one, or the job's own quoted_amount when none does (also when it
  * has no quote at all). Null when there is no amount anywhere.
+ *
+ * Since 20261206010000 each real quote carries its own amount and the view
+ * lends the job's amount only to the placeholder of a job with no real quote;
+ * a job with real quotes has projects.quoted_amount = the sum of theirs
+ * (trigger), so this sum, the list and the reports agree.
  */
 export function quotedTotal(
   quotes: { quoted_amount: number | string | null }[],

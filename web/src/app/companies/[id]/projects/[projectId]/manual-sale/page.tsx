@@ -1,5 +1,5 @@
 import { redirect, notFound } from "next/navigation";
-import { getSession, getCompanyForEdit, getProjects } from "@/lib/dal";
+import { getSession, getCompanyForEdit, getProjects, getProjectQuotes } from "@/lib/dal";
 import { ManualSaleForm } from "./form";
 import { PageHeader } from "@/components/PageHeader";
 import { Card } from "@/components/Card";
@@ -22,7 +22,7 @@ export default async function ManualSalePage({
     redirect("/companies");
   }
 
-  const projects = await getProjects(id);
+  const [projects, quotes] = await Promise.all([getProjects(id), getProjectQuotes(id, projectId)]);
   const project = projects.find((candidate) => candidate.id === projectId);
 
   if (!project) {
@@ -38,7 +38,12 @@ export default async function ManualSalePage({
         back={{ href: `/companies/${id}/projects/${projectId}`, label: "Volver al trabajo" }}
       />
       <Card padding="24px">
-        <ManualSaleForm companyId={id} projectId={projectId} currency={project.currency} />
+        <ManualSaleForm
+          companyId={id}
+          projectId={projectId}
+          currency={project.currency}
+          quotes={quotes.map((quote) => ({ id: quote.id, quote_number: quote.quote_number }))}
+        />
       </Card>
     </div>
   );

@@ -19,6 +19,19 @@ describe("quotedTotal (list column = detail card)", () => {
     expect(quotedTotal([], 700)).toBe(700);
     expect(quotedTotal([], null)).toBeNull();
   });
+  it("adds the original quote and the two added ones; the placeholder (no amount) and the job's amount don't count", () => {
+    // 20261206010000: the original quote keeps its own amount, the job's
+    // "Trabajo completo" placeholder carries none.
+    const quotes = [
+      { quoted_amount: 48600 }, // 1788, original
+      { quoted_amount: "49900" }, // 1782
+      { quoted_amount: 36300 }, // 1789
+      { quoted_amount: null }, // S/C-… placeholder
+    ];
+    expect(quotedTotal(quotes, 134800)).toBe(134800);
+    // Whatever projects.quoted_amount says, the quotes rule.
+    expect(quotedTotal(quotes, 999)).toBe(134800);
+  });
 });
 
 function input(overrides: Partial<ProjectSummaryInput> = {}): ProjectSummaryInput {

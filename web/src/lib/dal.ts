@@ -1668,7 +1668,10 @@ export type ProjectQuote = {
   company_id: string;
   quote_number: string;
   created_at: string;
-  /** What this quote is for (null: the job's quoted_amount covers it). */
+  /**
+   * What this quote is for, net. A job with real quotes has quoted_amount =
+   * the sum of theirs (trigger, 20261206010000).
+   */
   quoted_amount: number | null;
   /** Created by the system so a job without a quote number can receive invoices. */
   placeholder: boolean;

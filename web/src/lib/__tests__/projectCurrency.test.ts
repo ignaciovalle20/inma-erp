@@ -25,6 +25,8 @@ const state: {
   rpcError?: { code: string; message: string } | null;
   /** Name of the job that already holds the quote number (project_quotes lookup). */
   quoteOwner?: string | null;
+  /** Real quotes of the job being edited (updateProject's project_quotes count). */
+  realQuotes?: number;
 } = { company: null, project: null, hasMovements: false, rpcCalls: [], updates: [], updateError: null };
 
 const UY: Company = { id: "uy", name: "INMA Uruguay", country: "UY", currency: "UYU" };
@@ -44,8 +46,16 @@ vi.mock("@/lib/supabase/server", () => ({
       state.rpcCalls.push({ fn, args });
       return state.rpcError ? { data: null, error: state.rpcError } : { data: { id: "new-project" }, error: null };
     },
-    from: () => {
+    from: (table: string) => {
       const builder: Record<string, unknown> = {};
+      if (table === "project_quotes" && state.realQuotes !== undefined) {
+        // updateProject's count of the job's real quotes (select head + count).
+        builder.select = () => builder;
+        builder.eq = () => builder;
+        builder.then = (resolve: (value: unknown) => unknown) =>
+          resolve({ data: null, count: state.realQuotes, error: null });
+        return builder;
+      }
       builder.maybeSingle = async () => ({
         data: state.quoteOwner ? { projects: { name: state.quoteOwner } } : null,
         error: null,
@@ -139,6 +149,7 @@ beforeEach(() => {
   state.rpcCalls = [];
   state.updates = [];
   state.updateError = null;
+  state.realQuotes = undefined;
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -252,6 +263,31 @@ describe("updateProject", () => {
     business_area_id: "area-1",
     status: "en_ejecucion",
   };
+
+  beforeEach(() => {
+    state.realQuotes = 0;
+  });
+
+  it("writes the quoted amount of a job without quotes", async () => {
+    state.company = UY;
+    state.project = { id: "p1", currency: "UYU" };
+
+    const result = await update({ ...editFields, currency: "UYU", quoted_amount: "1500" });
+
+    expect(result).toEqual({ redirected: "/companies/uy/projects/p1" });
+    expect(state.updates[0]).toMatchObject({ quoted_amount: 1500 });
+  });
+
+  it("leaves the quoted amount alone when the job has quotes (it is the sum of theirs)", async () => {
+    state.company = UY;
+    state.project = { id: "p1", currency: "UYU" };
+    state.realQuotes = 2;
+
+    const result = await update({ ...editFields, currency: "UYU", quoted_amount: "1500" });
+
+    expect(result).toEqual({ redirected: "/companies/uy/projects/p1" });
+    expect(state.updates[0]).not.toHaveProperty("quoted_amount");
+  });
 
   it("changes the currency of a job with no movements", async () => {
     state.company = UY;
