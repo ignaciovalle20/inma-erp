@@ -154,6 +154,21 @@ export async function updateProject(
       }
     }
 
+    // A job with real quotes has the sum of theirs as its quoted amount
+    // (trigger project_quotes_sync_project_quoted_amount, 20261206010000):
+    // edited per quote on the job's page, never from here.
+    const { count: realQuoteCount, error: quotesError } = await supabase
+      .from("project_quotes")
+      .select("id", { count: "exact", head: true })
+      .eq("company_id", companyId)
+      .eq("project_id", projectId)
+      .eq("placeholder", false);
+    if (quotesError) {
+      console.error(quotesError);
+      return { error: "Something went wrong. Please try again." };
+    }
+    const quotedFromQuotes = (realQuoteCount ?? 0) > 0;
+
     // Relies on RLS (any-member UPDATE policy scoped to company_id) to
     // reject non-members -- no separate membership check here. A
     // non-member's update matches zero rows rather than erroring.
@@ -172,7 +187,7 @@ export async function updateProject(
             ? endDate.trim()
             : null,
         status,
-        quoted_amount: trimmedQuotedAmount,
+        ...(quotedFromQuotes ? {} : { quoted_amount: trimmedQuotedAmount }),
         cost_budget: trimmedCostBudget,
         responsible:
           typeof responsible === "string" && responsible.trim()

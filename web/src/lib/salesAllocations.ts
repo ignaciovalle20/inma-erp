@@ -12,12 +12,13 @@ import { quotedTotal } from "@/lib/projectSummary";
 import {
   amountTolerance,
   periodLabel,
+  WHOLE_JOB_LABEL,
   type AllocationStatus,
   type AllocationTarget,
   type SalesAllocation,
 } from "@/lib/salesAllocationsShared";
 
-export { amountTolerance, periodLabel };
+export { amountTolerance, periodLabel, WHOLE_JOB_LABEL };
 export type { AllocationStatus, AllocationTarget, SalesAllocation };
 
 /**
@@ -415,8 +416,9 @@ export const getProjectSalesDocuments = cache(async (
 
 /**
  * Billed vs. quoted for a whole job: the sum over its quotes (placeholder
- * included). Quoted falls back to the job's own quoted amount when no
- * quote carries one.
+ * -- "Trabajo completo" -- included). Each quote has its own amount; the
+ * job's own quoted amount counts only when no quote carries one
+ * (quotedTotal).
  */
 export function projectBillingTotals(
   quotes: QuoteBilling[],
@@ -519,15 +521,14 @@ export async function getAllocationTargets(
     const project = projectById.get(q.project_id);
     if (!project || project.status === "cancelado") return [];
     if (options.clientId && project.client_id !== options.clientId) return [];
-    // A placeholder is offered as the job itself, and only while the job
-    // has no real quote (then the real one is the destination).
-    if (q.placeholder && realQuoteProjects.has(project.id)) return [];
+    // A placeholder is offered as the job itself: "Trabajo sin cotización"
+    // while the job has no real quote, "Trabajo completo" once it has.
     return [
       {
         type: "quote" as const,
         id: q.project_quote_id,
         label: project.name,
-        detail: q.placeholder ? JOB_WITHOUT_QUOTE : `COT ${q.quote_number}`,
+        detail: quoteDetail(q, realQuoteProjects),
         clientId: project.client_id,
         clientName: clientName.get(project.client_id) ?? project.client_name,
         currency: null,
@@ -540,21 +541,24 @@ export async function getAllocationTargets(
     ];
   });
 
-  // Jobs with no quote at all (not even an internal one yet).
-  const quotedProjects = new Set(quotes.map((q) => q.project_id));
+  // Jobs with no internal quote yet: offered as the job itself, resolved to
+  // its internal quote (project_job_quote_id) on save.
+  const placeholderProjects = new Set(quotes.filter((q) => q.placeholder).map((q) => q.project_id));
   const jobTargets: AllocationTarget[] = projects.flatMap((project) => {
-    if (quotedProjects.has(project.id) || project.status === "cancelado") return [];
+    if (placeholderProjects.has(project.id) || project.status === "cancelado") return [];
     if (options.clientId && project.client_id !== options.clientId) return [];
+    const hasQuotes = realQuoteProjects.has(project.id);
     return [
       {
         type: "project" as const,
         id: project.id,
         label: project.name,
-        detail: JOB_WITHOUT_QUOTE,
+        detail: hasQuotes ? WHOLE_JOB_LABEL : JOB_WITHOUT_QUOTE,
         clientId: project.client_id,
         clientName: clientName.get(project.client_id) ?? project.client_name,
         currency: null,
-        expected: project.quoted_amount,
+        // With quotes, the job's amount is theirs: nothing of its own here.
+        expected: hasQuotes ? null : project.quoted_amount,
         billed: 0,
         serviceType: null,
         month: null,
@@ -571,6 +575,13 @@ export async function getAllocationTargets(
 
 /** How a placeholder quote (or a job with no quote) is named: never as a quote number. */
 const JOB_WITHOUT_QUOTE = "Trabajo sin cotización";
+function quoteDetail(
+  quote: { placeholder: boolean; quote_number: string; project_id: string },
+  realQuoteProjects: ReadonlySet<string>,
+): string {
+  if (!quote.placeholder) return `COT ${quote.quote_number}`;
+  return realQuoteProjects.has(quote.project_id) ? WHOLE_JOB_LABEL : JOB_WITHOUT_QUOTE;
+}
 
 /**
  * Labels for the destinations an invoice already has, wherever they are
@@ -617,6 +628,7 @@ export async function describeAllocationTargets(
     });
   }
   const projectById = new Map(projects.map((p) => [p.id, p]));
+  const realQuoteProjects = new Set(quotes.filter((q) => !q.placeholder).map((q) => q.project_id));
   for (const q of quotes) {
     if (!allocations.some((a) => a.project_quote_id === q.project_quote_id)) continue;
     const project = projectById.get(q.project_id);
@@ -624,7 +636,7 @@ export async function describeAllocationTargets(
       type: "quote",
       id: q.project_quote_id,
       label: project?.name ?? "Trabajo",
-      detail: q.placeholder ? JOB_WITHOUT_QUOTE : `COT ${q.quote_number}`,
+      detail: quoteDetail(q, realQuoteProjects),
       clientId: project?.client_id ?? null,
       clientName: project?.client_name ?? null,
       currency: null,

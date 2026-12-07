@@ -31,7 +31,8 @@ export async function addProjectQuote(
   }
 
   // Optional net amount of this quote: what "facturado vs. cotizado"
-  // compares against (without it, the job's quoted amount is used).
+  // compares against. The job's quoted amount becomes the sum of its
+  // quotes' (20261206010000).
   const rawAmount = formData.get("quoted_amount");
   const quotedAmount = typeof rawAmount === "string" && rawAmount.trim() ? Number(rawAmount) : null;
   if (quotedAmount !== null && (!Number.isFinite(quotedAmount) || quotedAmount < 0)) {
@@ -57,8 +58,65 @@ export async function addProjectQuote(
     return { error: error.message };
   }
 
-  revalidatePath(`/companies/${companyId}/projects/${projectId}`);
+  revalidateProjectAmounts(companyId, projectId);
   return { error: null };
+}
+
+/**
+ * The job's quoted amount is the sum of its quotes' (trigger
+ * project_quotes_sync_project_quoted_amount, 20261206010000): the list and
+ * the reports read it too.
+ */
+function revalidateProjectAmounts(companyId: string, projectId: string) {
+  revalidatePath(`/companies/${companyId}/projects/${projectId}`);
+  revalidatePath(`/companies/${companyId}/projects`, "layout");
+  revalidatePath(`/companies/${companyId}/reports`, "layout");
+}
+
+export type UpdateQuoteAmountState = {
+  error: string | null;
+  /** Bumped on every successful save, so the form can close itself. */
+  saved: number;
+};
+
+/**
+ * The net amount of one quote of the job ("Facturado vs. cotizado"); empty =
+ * no amount. Placeholders ("Trabajo completo") carry none. RLS (company
+ * membership) is the guarantee; a row it filters out matches nothing.
+ */
+export async function updateProjectQuoteAmount(
+  companyId: string,
+  projectId: string,
+  quoteId: string,
+  prevState: UpdateQuoteAmountState,
+  formData: FormData,
+): Promise<UpdateQuoteAmountState> {
+  const rawAmount = formData.get("quoted_amount");
+  const quotedAmount = typeof rawAmount === "string" && rawAmount.trim() ? Number(rawAmount) : null;
+  if (quotedAmount !== null && (!Number.isFinite(quotedAmount) || quotedAmount < 0)) {
+    return { error: "El monto cotizado tiene que ser un número positivo.", saved: prevState.saved };
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("project_quotes")
+    .update({ quoted_amount: quotedAmount })
+    .eq("id", quoteId)
+    .eq("company_id", companyId)
+    .eq("project_id", projectId)
+    .eq("placeholder", false)
+    .select("id");
+
+  if (error) {
+    console.error(error);
+    return { error: "No se pudo guardar el monto. Probá de nuevo.", saved: prevState.saved };
+  }
+  if (!data || data.length === 0) {
+    return { error: "No se encontró la cotización o no tenés permiso para modificarla.", saved: prevState.saved };
+  }
+
+  revalidateProjectAmounts(companyId, projectId);
+  return { error: null, saved: prevState.saved + 1 };
 }
 
 // ---------------------------------------------------------------------

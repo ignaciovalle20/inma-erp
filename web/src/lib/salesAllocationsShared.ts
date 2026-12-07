@@ -44,9 +44,15 @@ export function periodLabel(period: string, periodicity: string): string {
   return label(year, month);
 }
 
+/**
+ * A job's placeholder quote once the job has real quotes (project_job_quote_id,
+ * 20261206010000): what is billed to the job as a whole, not to one quote.
+ */
+export const WHOLE_JOB_LABEL = "Trabajo completo (sin separar por cotización)";
+
 /** A destination an invoice can be allocated to. */
 export type AllocationTarget = {
-  /** "project": a job with no quote of its own (the document goes to its internal quote). */
+  /** "project": a job as a whole with no internal quote yet (the document goes to it, created on save). */
   type: "period" | "quote" | "project";
   id: string;
   label: string;

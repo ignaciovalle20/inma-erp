@@ -3,6 +3,8 @@
 import { useActionState } from "react";
 import { localDate } from "@/lib/period";
 import { createManualSale, type ManualSaleState } from "./actions";
+import { WHOLE_JOB_VALUE } from "./shared";
+import { WHOLE_JOB_LABEL } from "@/lib/salesAllocationsShared";
 import { Field, FormActions, fieldInput } from "@/components/FormField";
 import { AmountInput } from "@/components/AmountInput";
 import { currencyDecimals } from "@/lib/currencies";
@@ -11,10 +13,13 @@ export function ManualSaleForm({
   companyId,
   projectId,
   currency,
+  quotes,
 }: {
   companyId: string;
   projectId: string;
   currency: string;
+  /** The job's real quotes (no placeholder), oldest first. */
+  quotes: { id: string; quote_number: string }[];
 }) {
   const initialState: ManualSaleState = {
     error: null,
@@ -23,6 +28,8 @@ export function ManualSaleForm({
       net_amount: "",
       tax_amount: "",
       description: "",
+      // A single quote is the obvious destination; with several, the person picks.
+      project_quote_id: quotes.length === 1 ? quotes[0].id : "",
     },
   };
 
@@ -64,6 +71,32 @@ export function ManualSaleForm({
           className={`${fieldInput} font-mono`}
         />
       </Field>
+
+      {quotes.length > 0 ? (
+        <Field
+          label="Asignar a"
+          htmlFor="project_quote_id"
+          hint="Después se puede reasignar desde la ficha del trabajo (Facturas) o Ventas → Asignar."
+        >
+          <select
+            id="project_quote_id"
+            name="project_quote_id"
+            required
+            defaultValue={state.values.project_quote_id}
+            className={fieldInput}
+          >
+            <option value="" disabled>
+              Elegí una cotización…
+            </option>
+            {quotes.map((quote) => (
+              <option key={quote.id} value={quote.id}>
+                COT {quote.quote_number}
+              </option>
+            ))}
+            <option value={WHOLE_JOB_VALUE}>{WHOLE_JOB_LABEL}</option>
+          </select>
+        </Field>
+      ) : null}
 
       <Field label="Descripción (opcional)" htmlFor="description">
         <input

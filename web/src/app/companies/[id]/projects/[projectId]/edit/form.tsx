@@ -19,6 +19,7 @@ export function EditProjectForm({
   areas,
   currencyChoice,
   currencyLockedReason,
+  quotedFromQuotes,
   backHref,
 }: {
   companyId: string;
@@ -28,6 +29,11 @@ export function EditProjectForm({
   currencyChoice: ProjectCurrencyChoice;
   /** Set when the job has movements: its currency is shown read-only. */
   currencyLockedReason: string | null;
+  /**
+   * The job has real quotes: its quoted amount is the sum of theirs
+   * (20261206010000), shown read-only and edited per quote on the job.
+   */
+  quotedFromQuotes: boolean;
   /** Where it was opened from, with its filters: where saving goes back to. */
   backHref: string;
 }) {
@@ -160,15 +166,29 @@ export function EditProjectForm({
         lockedReason={currencyLockedReason}
       />
 
-      <Field label="Monto neto cotizado (venta)" htmlFor="quoted_amount">
+      <Field
+        label="Monto neto cotizado (venta)"
+        htmlFor="quoted_amount"
+        hint={quotedFromQuotes ? "Suma de las cotizaciones, se edita en la ficha." : undefined}
+      >
         <div className="grid grid-cols-[1fr_90px] gap-2">
-          <AmountInput
-            id="quoted_amount"
-            name="quoted_amount"
-            maxDecimals={currencyDecimals(currency)}
-            defaultValue={project.quoted_amount}
-            className={`${fieldInput} font-mono`}
-          />
+          {quotedFromQuotes ? (
+            <AmountInput
+              id="quoted_amount"
+              maxDecimals={currencyDecimals(currency)}
+              defaultValue={project.quoted_amount}
+              readOnly
+              className={`${fieldInput} font-mono opacity-70`}
+            />
+          ) : (
+            <AmountInput
+              id="quoted_amount"
+              name="quoted_amount"
+              maxDecimals={currencyDecimals(currency)}
+              defaultValue={project.quoted_amount}
+              className={`${fieldInput} font-mono`}
+            />
+          )}
           <select
             disabled
             value={currency}

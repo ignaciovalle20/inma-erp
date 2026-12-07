@@ -29,6 +29,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { DataIncompleteBanner } from "@/components/DataIncompleteBanner";
 import { Badge } from "@/components/Badge";
 import { AddQuoteForm } from "./add-quote-form";
+import { QuoteAmountCell } from "./quote-amount-form";
 import { ProjectChecklist } from "./project-checklist";
 import { ProjectNotes } from "./project-notes";
 import { ChargeBacking, ChargeDocumentCell } from "./technician-charges/charge-document-cell";
@@ -349,11 +350,14 @@ export default async function ProjectDetailPage({
                 <Tr key={row.project_quote_id}>
                   <Td className="font-mono text-[12.5px]">{row.quote_number}</Td>
                   <Td align="right">
-                    {row.quoted_amount === null ? (
-                      <span className="text-[var(--color-faint)]">—</span>
-                    ) : (
-                      <Money value={row.quoted_amount} currency={projectCurrency} showCurrency={false} />
-                    )}
+                    <QuoteAmountCell
+                      companyId={id}
+                      projectId={projectId}
+                      quoteId={row.project_quote_id}
+                      quoteNumber={row.quote_number}
+                      amount={row.quoted_amount}
+                      currency={projectCurrency}
+                    />
                   </Td>
                   <Td align="right">
                     <Money value={row.billed_amount} currency={projectCurrency} showCurrency={false} />
@@ -373,12 +377,13 @@ export default async function ProjectDetailPage({
         )}
         {billedWithoutQuote > 0 ? (
           <p className="text-[12.5px] text-[var(--color-ink-2)]">
-            Facturado al trabajo sin cotización:{" "}
+            {realQuotes.length > 0 ? "Facturado al trabajo completo" : "Facturado al trabajo sin cotización"}:{" "}
             <Money value={billedWithoutQuote} currency={projectCurrency} showCurrency={showProjectCurrency} />
           </p>
         ) : null}
         <p className="text-[11.5px] text-[var(--color-muted)]">
-          Lo facturado sale de las facturas asignadas a este trabajo (Ventas → Asignar).
+          Lo facturado sale de las facturas asignadas a este trabajo (Ventas → Asignar). Tocá una factura para
+          reasignarla a otra cotización o al trabajo completo.
         </p>
         {!salesRead.ok ? (
           <DataIncompleteBanner details={["las facturas de este trabajo"]} />
@@ -391,8 +396,8 @@ export default async function ProjectDetailPage({
             {salesRead.value.map((document) => (
               <Link
                 key={document.id}
-                href={withVolver(`/companies/${id}/sales/${document.id}/edit`, thisPage)}
-                title={`${document.document_date} · neto ${formatAmount(document.net_amount, document.currency)} ${document.currency}`}
+                href={withVolver(`/companies/${id}/sales/${document.id}/allocations`, thisPage)}
+                title={`${document.document_date} · neto ${formatAmount(document.net_amount, document.currency)} ${document.currency} · asignar`}
                 className={`font-mono font-medium text-[var(--color-accent-strong)] ${document.voided ? "line-through opacity-70" : ""}`}
               >
                 {[SALES_DOCUMENT_PREFIX[document.document_type] ?? document.document_type, document.document_number]

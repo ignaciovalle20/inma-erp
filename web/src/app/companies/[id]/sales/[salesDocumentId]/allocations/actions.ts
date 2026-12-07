@@ -6,7 +6,7 @@ import { suggestAllocations } from "@/lib/salesAllocations";
 import type { SalesAllocation } from "@/lib/salesAllocationsShared";
 
 export type AllocationRowInput = {
-  /** "project": a job with no quote number of its own (resolved to its internal quote on save). */
+  /** "project": a job as a whole, with no internal quote yet (resolved to it on save). */
   target_type: "period" | "quote" | "project";
   target_id: string;
   amount: string;
@@ -65,8 +65,9 @@ export async function saveSalesAllocations(
     return { error: "No se encontró este documento en la empresa." };
   }
 
-  // A job without a quote number takes the document through its internal
-  // quote (created when missing), so it never shows up as a quote anywhere.
+  // A job as a whole ("Trabajo sin cotización", or "Trabajo completo" when it
+  // has quotes) takes the document through its internal quote, created when
+  // missing (project_job_quote_id), so it never shows up as a quote anywhere.
   const resolved: AllocationRowInput[] = [];
   for (const row of rows) {
     if (row.target_type !== "project") {
@@ -80,7 +81,7 @@ export async function saveSalesAllocations(
       .eq("company_id", companyId)
       .maybeSingle();
     if (!project) return { error: "Uno de los trabajos no es de esta empresa." };
-    const { data: quoteId, error: quoteError } = await supabase.rpc("project_default_quote_id", {
+    const { data: quoteId, error: quoteError } = await supabase.rpc("project_job_quote_id", {
       p_project_id: row.target_id,
     });
     if (quoteError || typeof quoteId !== "string") {
