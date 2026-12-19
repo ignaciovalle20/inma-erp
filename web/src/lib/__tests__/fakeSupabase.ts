@@ -58,10 +58,13 @@ export function createFakeSupabase(
         // charge has a purchase document linked.
         // MS pool shares (fix-math 2026-11, in the pool's month): none queued
         // means no pool was split.
+        // Recurring expense periods (20261219010000): none queued means the
+        // company has no recurring expenses.
         if (
           (table === "sales_allocations" ||
             table === "recurring_service_cost_periods" ||
             table === "recurring_service_cost_allocations" ||
+            table === "recurring_expense_periods" ||
             table === "technician_charge_documents") &&
           queue === undefined
         ) {

@@ -83,7 +83,7 @@ describe("GET /api/cron/recurring-service-occurrences", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ generated: 2, occurrences });
-    expect(rpcCalls).toEqual(["generate_due_recurring_service_occurrences"]);
+    expect(rpcCalls).toEqual(["generate_due_recurring_service_occurrences", "generate_due_recurring_expense_periods"]);
   });
 
   it("returns 500 (not 200) and hides the database error when the function fails", async () => {

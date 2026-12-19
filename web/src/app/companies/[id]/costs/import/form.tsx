@@ -445,6 +445,13 @@ export function ImportCostsForm({
               sus cargos pendientes; confirmalos en Conciliar (&quot;Documentos de técnicos sugeridos&quot;).
             </p>
           ) : null}
+          {result.recurringExpenseLinks ? (
+            <p className="mt-1 text-[var(--color-ink-2)]">
+              Gastos recurrentes: {result.recurringExpenseLinks}{" "}
+              {result.recurringExpenseLinks === 1 ? "factura vinculada" : "facturas vinculadas"} a su período (mismo
+              proveedor y mes, única candidata). Las demás se sugieren al vincular desde Gastos recurrentes.
+            </p>
+          ) : null}
           <p className="mt-1 text-[var(--color-ink-2)]">
             Las facturas importadas quedan sin asignar a un trabajo -- asignalas
             desde la lista de costos.

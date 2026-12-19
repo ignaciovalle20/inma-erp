@@ -170,6 +170,12 @@ export default async function CompanyDashboardPage({
             directMargin={result.directMargin}
             generalCosts={result.generalCosts}
             operatingResult={result.operatingResult}
+            generalDetail={{
+              label: "incl. gastos recurrentes",
+              value: result.generalRecurringExpenses,
+              estimated: result.generalRecurringExpensesEstimated,
+              href: `/companies/${id}/reports/monthly-result/recurring-expenses?period=${period}`,
+            }}
           />
         </Card>
       </div>

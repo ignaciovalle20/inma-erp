@@ -52,6 +52,7 @@ export function Sidebar({
               // Opens on the board; every page of a job counts as this section.
               { label: "Proyectos", href: `${base}/projects/board`, section: `${base}/projects` },
               { label: "Servicios recurrentes", href: `${base}/recurring-services` },
+              { label: "Gastos recurrentes", href: `${base}/recurring-expenses` },
             ],
           },
         ]

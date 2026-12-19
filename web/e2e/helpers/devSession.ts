@@ -140,6 +140,8 @@ export async function deleteCompanies(companyIds: string[]): Promise<string[]> {
   await step("work allocations", db.from("work_allocations").delete().in("personnel_cost_id", list(personnelCosts)));
   await step("personnel costs", db.from("personnel_costs").delete().in("personnel_id", list(personnel)));
   await step("personnel",db.from("personnel").delete().in("company_id", companyIds));
+  await step("recurring expense periods", db.from("recurring_expense_periods").delete().in("company_id", companyIds));
+  await step("recurring expenses", db.from("recurring_expenses").delete().in("company_id", companyIds));
   await step("rs allocations", db.from("recurring_service_cost_allocations").delete().in("cost_pool_id", list(pools)));
   await step("pools", db.from("recurring_service_cost_pools").delete().in("company_id", companyIds));
   await step("occurrences", db.from("recurring_service_occurrences").delete().in("recurring_service_id", list(services)));

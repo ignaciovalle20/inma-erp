@@ -9,7 +9,7 @@ import {
 import { PageHeader } from "@/components/PageHeader";
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { Card } from "@/components/Card";
-import { Money } from "@/components/Money";
+import { Money, formatAmount } from "@/components/Money";
 import { MoneyBreakdown } from "@/components/MoneyBreakdown";
 import type { MoneySummary } from "@/lib/multiCurrency";
 import { DataIncompleteBanner } from "@/components/DataIncompleteBanner";
@@ -143,6 +143,8 @@ export default async function MonthlyResultReportPage({
   // Cycles without an invoice and the services' costs are no sales or cost
   // documents: the lists above cannot show them, so they have their own.
   const recurringHref = `/companies/${id}/reports/monthly-result/recurring?period=${period}`;
+  const recurringExpensesHref = `/companies/${id}/reports/monthly-result/recurring-expenses?period=${period}`;
+  const hasRecurringExpenses = Math.abs(result.generalRecurringExpenses) >= 0.005;
   const hasRecurringRevenue = Math.abs(result.recurringRevenue) >= 0.005;
   const hasRecurringCosts = Math.abs(result.recurringCosts) >= 0.005;
 
@@ -275,6 +277,20 @@ export default async function MonthlyResultReportPage({
               indent
               muted
             />
+            {hasRecurringExpenses ? (
+              <IncomeRow
+                label={
+                  Math.abs(result.generalRecurringExpensesEstimated) >= 0.005
+                    ? `Gastos recurrentes (incluye ${formatAmount(result.generalRecurringExpensesEstimated, currency)} estimado)`
+                    : "Gastos recurrentes"
+                }
+                value={result.generalRecurringExpenses}
+                currency={currency}
+                href={recurringExpensesHref}
+                indent
+                muted
+              />
+            ) : null}
           </div>
 
           <div className="mt-4 flex items-center justify-between rounded-lg border border-[var(--color-accent-soft-border)] bg-[var(--color-accent-soft)] px-[18px] py-4">

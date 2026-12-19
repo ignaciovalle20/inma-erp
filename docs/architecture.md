@@ -44,6 +44,7 @@ front + servidor          - PostgreSQL
 | `cost_lines` | Detalle del costo |
 | `cost_allocations` | Distribución de un costo entre proyectos, clientes, áreas o gasto general |
 | `recurring_services` | Servicio periódico, cliente, precio, costo esperado, periodicidad, vigencia |
+| `recurring_expenses` / `recurring_expense_periods` | Gastos fijos operativos de la empresa (contador, software, arriendo) y su período mensual/anual: estimado, confirmado, con factura (`cost_document_id` único) o anulado. Restan como costos generales; una factura vinculada deja de contar como gasto general suelto (ver abajo) |
 | `personnel_costs` | Costo mensual de personal/socio, base para asignaciones |
 | `work_allocations` | Horas o costo asignado a proyecto |
 | `currencies` / `exchange_rates` | Moneda original, fecha y tipo de cambio para consolidación |
@@ -51,6 +52,8 @@ front + servidor          - PostgreSQL
 | `management_periods` | Períodos mensuales, futuro mecanismo de cierre/bloqueo |
 
 **Diseño multiempresa y multimoneda:** toda entidad financiera pertenece explícitamente a una empresa. Cada transacción conserva importe y moneda original; la conversión para reportes consolidados es derivada, nunca sobrescribe el origen.
+
+**Gastos recurrentes sin doble conteo** (migración `20261219010000_recurring_expenses.sql`): cada período cuenta una sola vez según su estado — `linked` cuenta el neto de la factura (con su moneda y tipo de cambio), `confirmed` el monto confirmado, `estimated` el esperado (marcado provisorio) y `voided` nada. La columna calculada `cost_documents.recurring_expense_linked_amount` se resta en `generalNet` (lib/recurringExpenses.ts), igual que `service_allocated_amount` y `technician_linked_amount`, así que la factura vinculada no vuelve a sumar como costo general suelto. Triggers impiden vincular una factura de proyecto, repartida, asignada a servicios o técnicos o cubierta por un pool MS, y bloquean esos usos mientras la factura esté vinculada. La generación (`generate_recurring_expense_periods`, idempotente por `unique(recurring_expense_id, period)`) corre al crear/editar la plantilla, al abrir la pantalla y en el cron diario. Candidatas: `recurring_expense_period_candidates`; auto-vínculo estricto al importar: `auto_link_recurring_expense_documents`. RLS por `is_company_member(company_id)`.
 
 ## Estructura funcional de pantallas
 
