@@ -261,6 +261,29 @@ Un **técnico externo** (tipo de persona "Técnico externo") no tiene costo mens
 - **Tablero de trabajos.** La tarjeta dice "Documento pendiente", "Documentos recibidos" o "Sin respaldo" (todos los cargos del trabajo sin respaldo).
 - **Cargos anteriores a este cambio** tomaron el respaldo habitual de su técnico y conservan su costo y su monto a pagar; los de factura o boleta quedaron "Pendiente" hasta que se les vincule el documento.
 
+### 9.4 Gastos recurrentes operativos
+
+Menú **Gestión → Gastos recurrentes** (`/companies/{id}/recurring-expenses`): los costos fijos de la empresa que **no** son de un proyecto ni de un servicio recurrente de un cliente (contador, celulares, software, arriendo, etc.). Restan en el resultado mensual como **costos generales**. Disponible en todas las empresas: en Chile la moneda es siempre CLP (no se pregunta); en Uruguay se elige USD o UYU al crear el gasto (después de tener períodos ya no se puede cambiar).
+
+**Pestaña "Gastos"** (`/recurring-expenses/expenses`): la plantilla de cada gasto — descripción, proveedor (opcional), categoría (texto libre con sugerencias), moneda, **monto esperado neto de IVA**, frecuencia **Mensual** o **Anual**, fecha de inicio y de fin (opcional), estado (activo, pausado, cancelado), si normalmente trae factura y notas. Un gasto anual se imputa en el mes del aniversario de su fecha de inicio.
+
+**Períodos.** Al crear el gasto el sistema arma un período por mes (o por aniversario si es anual), desde la fecha de inicio (o enero 2026 si empezó antes) hasta el mes actual, nunca después de la fecha de fin. Cada mes nuevo lo genera el proceso diario (el mismo de servicios recurrentes) y también se completa al abrir la pantalla. Nunca se duplica un período. Si se cambia el monto esperado, solo se actualizan los períodos **Estimados** del mes actual en adelante; si se cambia la frecuencia o la fecha de inicio, se rearman los estimados del mes actual en adelante.
+
+**Pestaña "Mes"** (vista por defecto): los períodos del mes elegido con su estado y el total del mes separado en **Esperado** (lo previsto), **Confirmado** (montos confirmados a mano), **Real** (facturas vinculadas) y **Estimado** (lo que todavía es provisorio). Cada período tiene uno de estos estados:
+
+| Estado | Qué cuenta en el resultado | Acciones |
+|---|---|---|
+| **Estimado** | El monto esperado, marcado "provisorio" (un costo pendiente no es cero) | Confirmar (con el monto real, por defecto el esperado), Vincular factura, Anular |
+| **Confirmado (sin factura)** | El monto confirmado | Vincular factura, Reabrir (vuelve a estimado), Anular |
+| **Con factura** | El neto de la factura vinculada (el esperado se ignora) | Ver, Desvincular |
+| **Anulado** | Nada | Reabrir (vuelve a estimado) |
+
+**Vincular factura.** En el detalle del período se listan facturas de compra candidatas: facturas generales sin asignar de ±2 meses, primero las del proveedor del gasto y después las de otros proveedores con monto parecido (±15 %), con marcas "mismo proveedor", "mismo mes" y la diferencia de monto. El vínculo final lo hace siempre el usuario con **Vincular**. Una factura solo puede estar vinculada a **un** período, y no se puede vincular una factura que ya está asignada a un trabajo, repartida, asignada a un servicio recurrente, a un técnico o al reparto de licencias MS. **Desvincular** devuelve el período a Confirmado (si tenía monto confirmado) o a Estimado, y la factura vuelve a ser un costo general suelto.
+
+**Vínculo automático.** Al importar facturas de compra, el sistema vincula sola una factura a un período solo si no hay ambigüedad: mismo proveedor, mismo mes, una única factura para ese período y un único período para esa factura. El resultado de la importación dice cuántas vinculó. El botón **"Buscar facturas"** de la pestaña Mes hace lo mismo con las facturas ya cargadas.
+
+**En los reportes.** En el **Resultado mensual**, Costos generales se abre además en **Gastos recurrentes** (con la parte estimada indicada), que lleva al detalle `/reports/monthly-result/recurring-expenses?period=AAAA-MM`: cada período con su base (factura, confirmado o estimado) y el total igual al de la fila. En el panel de control, la cascada muestra bajo Costos generales cuánto es de gastos recurrentes. **Nunca se cuenta dos veces:** una factura vinculada cuenta solo dentro de su gasto recurrente y deja de sumar como gasto general suelto en todos los reportes; en la lista de Costos se ve como "Gasto recurrente" con enlace al período. Eliminar la plantilla borra sus períodos y las facturas vinculadas vuelven a ser gastos generales sueltos.
+
 ## 10. Reportes
 
 Todos los reportes de una empresa usan **el mismo período** (mes elegido con el selector) y **las mismas reglas de cálculo**, así que las cifras siempre reconcilian entre pantallas.
@@ -279,7 +302,7 @@ Todos los reportes de una empresa usan **el mismo período** (mes elegido con el
 
 ### 10.2 Resultado mensual
 
-`/companies/{id}/reports/monthly-result`: el estado de resultados de gestión en formato clásico — ventas netas, costos directos, margen directo, costos generales (desglosados en gastos y costo de personal), resultado operativo — con los mismos enlaces de drill-down, gráfico de 12 meses y ranking de margen por área.
+`/companies/{id}/reports/monthly-result`: el estado de resultados de gestión en formato clásico — ventas netas, costos directos, margen directo, costos generales (desglosados en gastos, costo de personal y gastos recurrentes, sección 9.4), resultado operativo — con los mismos enlaces de drill-down, gráfico de 12 meses y ranking de margen por área.
 
 Ventas netas se abre en **Facturas y recibos** (los documentos de venta, enlace a Ventas) y **Servicios recurrentes sin factura** (ciclos facturados o cobrados sin una factura asignada, ej. "Mantenimiento Happydog", que se cobra sin factura); Costos directos, en **Documentos de costo** y **Servicios recurrentes** (costo de cada servicio y reparto de licencias MS). Las filas de recurrentes llevan a `/reports/monthly-result/recurring?period=AAAA-MM`, que lista cada ciclo y costo sumado, con su total igual al de la fila. Un ciclo con factura cuenta en la factura, nunca dos veces. El panel de control indica bajo Ventas netas y Costos directos cuánto es de servicios recurrentes.
 

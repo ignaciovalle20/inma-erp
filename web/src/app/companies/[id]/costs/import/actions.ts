@@ -10,6 +10,7 @@ import { parseTabularFile } from "@/lib/importFile";
 import { normalizeRut, taxIdForStorage } from "@/lib/rut";
 import { suggestCostAllocations } from "@/lib/costAllocationSuggestionsLoader";
 import { suggestTechnicianDocuments } from "@/lib/technicianDocumentSuggestions";
+import { autoLinkRecurringExpenses } from "@/lib/recurringExpensesDal";
 
 // ---------------------------------------------------------------------
 // parseImportFile: reads the uploaded CSV or Excel and returns its
@@ -83,6 +84,8 @@ export type CommitImportResult =
       serviceAllocations: { confirmed: number; suggested: number };
       /** Chile: facturas / boletas of technicians suggested to their pending charges (Conciliar). */
       technicianSuggestions: number;
+      /** Imported invoices linked to a recurring expense period (unambiguous only). */
+      recurringExpenseLinks?: number;
       rowResults: {
         rowNumber: number;
         status: "imported" | "error" | "duplicate";
@@ -350,6 +353,11 @@ export async function commitImport(
     documentIds: importedDocumentIds,
   });
   if (technicianSuggestions.error) console.error(technicianSuggestions.error);
+  // Recurring expenses (gastos recurrentes, 20261219010000): an imported
+  // invoice is linked to its expense's period only when it is unambiguous --
+  // same supplier and month, the only candidate both ways. Anything else is
+  // left as a suggestion on the period. Best effort, like the above.
+  const recurringExpenseLinks = await autoLinkRecurringExpenses(supabase, companyId, importedDocumentIds);
 
   const rowResults: {
     rowNumber: number;
@@ -393,6 +401,7 @@ export async function commitImport(
     duplicateRows,
     serviceAllocations: { confirmed: suggestions.confirmed, suggested: suggestions.suggested },
     technicianSuggestions: technicianSuggestions.created,
+    recurringExpenseLinks,
     rowResults,
   };
 }

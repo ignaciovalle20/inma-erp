@@ -583,6 +583,8 @@ export default async function CostDocumentsPage({
                 <Td className="text-[var(--color-ink-2)]">
                   {document.classification === "direct"
                     ? (document.project_name ?? "—")
+                    : (document.recurring_expense_linked_amount ?? 0) > 0
+                      ? "Gasto recurrente"
                     : (document.service_allocated_amount ?? 0) > 0
                       ? document.is_split
                         ? "Servicios y prorrateo"
@@ -621,10 +623,20 @@ export default async function CostDocumentsPage({
                         Asignar a un trabajo
                       </Link>
                     ) : null}
+                    {(document.recurring_expense_linked_amount ?? 0) > 0 ? (
+                      <Link
+                        href={`/companies/${id}/recurring-expenses`}
+                        title="Vinculada a un período de gasto recurrente — desvinculá desde Gastos recurrentes para cambiarla"
+                        className="text-[12.5px] font-medium text-[var(--color-muted)]"
+                      >
+                        Vinculada a gasto recurrente
+                      </Link>
+                    ) : null}
                     {document.classification === "general" &&
                     document.supplier_id &&
                     !document.covered_by_cost_pool_id &&
                     !document.is_split &&
+                    !((document.recurring_expense_linked_amount ?? 0) > 0) &&
                     !linkedToCharges.has(document.id) ? (
                       <Link
                         href={withVolver(`/companies/${id}/costs/${document.id}/services`, volver)}
@@ -634,7 +646,9 @@ export default async function CostDocumentsPage({
                       </Link>
                     ) : null}
                     {/* A split, with or without services, is edited here; a services-only invoice can be split too. */}
-                    {document.classification === "general" && !linkedToCharges.has(document.id) ? (
+                    {document.classification === "general" &&
+                    !((document.recurring_expense_linked_amount ?? 0) > 0) &&
+                    !linkedToCharges.has(document.id) ? (
                       <Link
                         href={withVolver(`/companies/${id}/costs/${document.id}/allocate`, volver)}
                         className="text-[12.5px] font-medium text-[var(--color-accent-strong)]"

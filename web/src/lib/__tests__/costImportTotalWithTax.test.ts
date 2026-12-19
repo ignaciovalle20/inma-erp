@@ -152,6 +152,11 @@ vi.mock("@/lib/costAllocationSuggestionsLoader", () => ({
 vi.mock("@/lib/technicianDocumentSuggestions", () => ({
   suggestTechnicianDocuments: async () => ({ created: 0, error: null }),
 }));
+
+// Recurring expenses auto-link (20261219010000): nothing to link here.
+vi.mock("@/lib/recurringExpensesDal", () => ({
+  autoLinkRecurringExpenses: async () => 0,
+}));
 vi.mock("@/lib/dal", () => ({
   getCompanyForEdit: async () => ({ company: company.current, role: "admin" }),
   getSuppliers: async () => [],
