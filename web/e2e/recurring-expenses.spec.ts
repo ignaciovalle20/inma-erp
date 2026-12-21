@@ -68,7 +68,10 @@ test("Chile: create, confirm without invoice, link an invoice, and see it once i
   await page.goto(`${base}/expenses/new`);
   await expect(page.getByText("Chile · CLP")).toBeVisible();
   await page.getByLabel("Descripción").fill(`${tag} Contador`);
-  await page.getByLabel("Categoría").fill("Contabilidad");
+  await page.getByLabel("Categoría", { exact: true }).selectOption("Otra…");
+  await expect(page.getByLabel("Otra categoría")).toBeVisible();
+  await page.getByLabel("Categoría", { exact: true }).selectOption("Contabilidad");
+  await expect(page.getByLabel("Otra categoría")).toHaveCount(0);
   await page.getByLabel("Proveedor").selectOption({ label: `${tag} Estudio Contable` });
   await page.getByLabel("Monto esperado").fill("280000");
   await page.getByLabel("Fecha de inicio").fill("2026-01-01");
@@ -90,9 +93,13 @@ test("Chile: create, confirm without invoice, link an invoice, and see it once i
   await expect(row.getByText("provisorio")).toHaveCount(0);
   await shot(page, "03-mes-confirmado");
 
-  // September: link the accountant's invoice from the suggestions.
+  // September: the supplier's only invoice that month was linked when the
+  // expense was saved. Unlink it, then link it again from the suggestions.
   await page.goto(`${base}?period=2026-09`);
   const september = page.getByRole("row", { name: new RegExp(`${tag} Contador`) });
+  await expect(september.getByText("Con factura")).toBeVisible();
+  await september.getByRole("button", { name: "Desvincular" }).click();
+  await expect(september.getByText("Estimado")).toBeVisible();
   await september.getByRole("link", { name: "Vincular factura" }).click();
   await expect(page.getByText("Mismo proveedor")).toBeVisible();
   await shot(page, "04-candidatas");

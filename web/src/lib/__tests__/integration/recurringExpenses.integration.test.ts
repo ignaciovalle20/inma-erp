@@ -348,4 +348,26 @@ describe("suggestions and auto-link", () => {
     expect(top).toEqual([twinA, twinB].sort());
     expect(candidates.every((row) => row.cost_document_id !== single)).toBe(true);
   });
+
+  it("saving an expense with a supplier links that supplier's invoices already loaded", async () => {
+    const phone = await ok<{ id: string }>(
+      member.from("suppliers").insert({ company_id: ids.company, name: `${tag} Telefonía` }).select("id").single(),
+    );
+    const march = await purchase(15_000, "2026-03-01", phone.id);
+    const aprilA = await purchase(15_000, "2026-04-02", phone.id);
+    const aprilB = await purchase(16_000, "2026-04-20", phone.id);
+
+    // Created without a supplier: nothing linked yet.
+    const e = await expense({ description: `${tag} Celular`, expected_amount: 15_000 });
+    expect(await periodOf(e, "2026-03")).toMatchObject({ status: "estimated", cost_document_id: null });
+
+    // Choosing the supplier links the unambiguous month; two invoices in April stay for the user.
+    await ok(member.from("recurring_expenses").update({ supplier_id: phone.id }).eq("id", e).select("id"));
+    expect(await periodOf(e, "2026-03")).toMatchObject({ status: "linked", cost_document_id: march });
+    expect(await periodOf(e, "2026-04")).toMatchObject({ status: "estimated", cost_document_id: null });
+    const april = await ok<{ cost_document_id: string }[]>(
+      member.rpc("recurring_expense_period_candidates", { p_period_id: (await periodOf(e, "2026-04")).id }),
+    );
+    expect(april.slice(0, 2).map((row) => row.cost_document_id).sort()).toEqual([aprilA, aprilB].sort());
+  });
 });

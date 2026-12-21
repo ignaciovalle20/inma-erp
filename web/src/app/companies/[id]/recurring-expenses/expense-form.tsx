@@ -15,6 +15,13 @@ import {
 import { CurrencyField } from "../recurring-services/currency-field";
 import type { ExpenseFormState, ExpenseFormValues } from "./actions";
 
+/** Select value that reveals a free-text category. */
+const OTHER_CATEGORY = "__other__";
+
+function isSuggestedCategory(category: string): boolean {
+  return (RECURRING_EXPENSE_CATEGORY_SUGGESTIONS as readonly string[]).includes(category.trim());
+}
+
 /**
  * A recurring expense (template): what it is, who invoices it, how much is
  * expected each period and how often. The currency follows the company's
@@ -44,6 +51,10 @@ export function RecurringExpenseForm({
   const [state, formAction, pending] = useActionState(action, { error: null, values: defaults });
   const [currency, setCurrency] = useState(country === "CL" ? "CLP" : state.values.currency);
   const [frequency, setFrequency] = useState(state.values.frequency || "monthly");
+  const [categoryChoice, setCategoryChoice] = useState(() => {
+    const category = state.values.category.trim();
+    return category === "" || isSuggestedCategory(category) ? category : OTHER_CATEGORY;
+  });
 
   return (
     <form action={formAction} className="flex flex-col gap-4">
@@ -61,20 +72,32 @@ export function RecurringExpenseForm({
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="Categoría" htmlFor="category">
-          <input
+          <select
             id="category"
-            name="category"
-            type="text"
-            list="recurring-expense-categories"
-            placeholder="Opcional"
-            defaultValue={state.values.category}
+            name={categoryChoice === OTHER_CATEGORY ? undefined : "category"}
+            value={categoryChoice}
+            onChange={(event) => setCategoryChoice(event.target.value)}
             className={fieldInput}
-          />
-          <datalist id="recurring-expense-categories">
+          >
+            <option value="">Sin categoría</option>
             {RECURRING_EXPENSE_CATEGORY_SUGGESTIONS.map((category) => (
-              <option key={category} value={category} />
+              <option key={category} value={category}>
+                {category}
+              </option>
             ))}
-          </datalist>
+            <option value={OTHER_CATEGORY}>Otra…</option>
+          </select>
+          {categoryChoice === OTHER_CATEGORY ? (
+            <input
+              name="category"
+              type="text"
+              required
+              aria-label="Otra categoría"
+              placeholder="Escribí la categoría"
+              defaultValue={isSuggestedCategory(state.values.category) ? "" : state.values.category}
+              className={`${fieldInput} mt-2`}
+            />
+          ) : null}
         </Field>
         <Field label="Proveedor" htmlFor="supplier_id">
           <select id="supplier_id" name="supplier_id" defaultValue={state.values.supplier_id} className={fieldInput}>

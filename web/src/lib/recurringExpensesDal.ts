@@ -173,6 +173,7 @@ export async function getInvoiceCandidates(periodId: string): Promise<{ candidat
 /**
  * On-demand generation (like the services' module opening a month): the
  * company's missing periods through today's month. Idempotent; best effort.
+ * No auto-link here: it would undo a link the user just removed.
  */
 export async function ensureRecurringExpensePeriods(companyId: string): Promise<void> {
   const supabase = await createClient();
