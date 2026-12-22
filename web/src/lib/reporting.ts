@@ -21,6 +21,11 @@ import {
   summarizeMoney,
   type MoneySummary,
 } from "@/lib/multiCurrency";
+import {
+  generalNet,
+  recurringExpensePeriodCost,
+  type RecurringExpensePeriodCost,
+} from "@/lib/recurringExpenses";
 
 /**
  * Story 6.1: Monthly Result Report -- the shared calculation engine
@@ -395,24 +400,153 @@ const RECURRING_COST_PERIOD_COLUMNS =
   `recurring_service_id, period, expected_amount, currency, exchange_rate, recurring_services!inner(company_id, ${SERVICE_COLUMNS}), cost_service_allocations(amount, status, cost_documents(currency, exchange_rate, document_date))`;
 
 /**
- * A cost document's part that is still a general cost: its net minus what
- * is allocated to recurring service cost periods (service_allocated_amount,
- * confirmed allocations) -- that part is already the services' cost -- and
- * minus what the technician charges it backs carry (technician_linked_amount,
- * 20261028010000): each charge's own cost counts in its job and in the month
- * of the charge, the factura or boleta only backs it.
- * Rows without the fields (older fixtures) have nothing allocated.
+ * A cost document's part that is still a general cost (lib/recurringExpenses.ts
+ * generalNet): its net minus what is allocated to recurring service cost
+ * periods (service_allocated_amount) -- that part is already the services'
+ * cost --, minus what the technician charges it backs carry
+ * (technician_linked_amount, 20261028010000) -- each charge's own cost counts
+ * in its job and in the month of the charge -- and minus a recurring expense
+ * period it is linked to (recurring_expense_linked_amount, 20261219010000) --
+ * that period counts it. Every cost_documents query of a report selects
+ * COST_DOCUMENT_REPORT_COLUMNS so the three are always there.
  */
-function generalNet(row: {
-  net_amount: number | string | null;
-  service_allocated_amount?: number | string | null;
-  technician_linked_amount?: number | string | null;
-}): number {
-  return (
-    Number(row.net_amount ?? 0) -
-    Number(row.service_allocated_amount ?? 0) -
-    Number(row.technician_linked_amount ?? 0)
+const COST_DOCUMENT_REPORT_COLUMNS =
+  "net_amount, classification, currency, exchange_rate, document_date, recognized_period, covered_by_cost_pool_id, service_allocated_amount, technician_linked_amount, recurring_expense_linked_amount";
+
+/**
+ * Recurring expenses (gastos recurrentes operativos, 20261219010000): one
+ * row per period that adds to its month's GENERAL costs -- the linked
+ * invoice, else the amount confirmed without one, else the expected amount
+ * (an estimate); a voided period adds nothing (lib/recurringExpenses.ts).
+ * The month is always the period's own, like the services' cost periods.
+ */
+type RecurringExpenseLedgerRow = {
+  month: string;
+  cost: FxAmount;
+  /** The period's expected amount (its own currency and rate): the "esperado" total. */
+  expected: FxAmount;
+  basis: RecurringExpensePeriodCost["basis"];
+  source: RecurringExpenseSource;
+};
+
+export type RecurringExpenseSource = {
+  periodId: string;
+  expenseId: string;
+  description: string;
+  category: string | null;
+  supplierName: string | null;
+  /** "YYYY-MM-01" */
+  period: string;
+  status: string;
+  expectedAmount: number;
+  confirmedAmount: number | null;
+  /** The period's own currency (expected / confirmed). */
+  periodCurrency: string;
+  costDocumentId: string | null;
+  documentLabel: string | null;
+};
+
+type RecurringExpensePeriodRecord = {
+  id: string;
+  recurring_expense_id: string;
+  period: string;
+  status: string;
+  expected_amount: number | string;
+  confirmed_amount: number | string | null;
+  currency: string;
+  exchange_rate: number | string | null;
+  cost_document_id: string | null;
+  cost_documents:
+    | {
+        net_amount: number | string | null;
+        currency: string;
+        exchange_rate: number | string | null;
+        document_date: string;
+        source_document_type?: string | null;
+        document_number?: string | null;
+      }
+    | null;
+  recurring_expenses:
+    | { description: string; category: string | null; suppliers: { name: string | null } | null }
+    | null;
+};
+
+const RECURRING_EXPENSE_PERIOD_COLUMNS =
+  "id, recurring_expense_id, period, status, expected_amount, confirmed_amount, currency, exchange_rate, cost_document_id, cost_documents(net_amount, currency, exchange_rate, document_date, source_document_type, document_number), recurring_expenses(description, category, suppliers(name))";
+
+function toRecurringExpenseLedgerRows(records: RecurringExpensePeriodRecord[]): RecurringExpenseLedgerRow[] {
+  const rows: RecurringExpenseLedgerRow[] = [];
+  for (const record of records) {
+    const month = monthKey(record.period);
+    const expense = firstOf(record.recurring_expenses);
+    const document = firstOf(record.cost_documents);
+    const source: RecurringExpenseSource = {
+      periodId: record.id,
+      expenseId: record.recurring_expense_id,
+      description: expense?.description ?? "Gasto recurrente",
+      category: expense?.category ?? null,
+      supplierName: firstOf(expense?.suppliers)?.name ?? null,
+      period: record.period,
+      status: record.status,
+      expectedAmount: Number(record.expected_amount ?? 0),
+      confirmedAmount:
+        record.confirmed_amount === null || record.confirmed_amount === undefined ? null : Number(record.confirmed_amount),
+      periodCurrency: record.currency,
+      costDocumentId: record.cost_document_id,
+      documentLabel: document
+        ? [document.source_document_type, document.document_number].filter(Boolean).join(" ") || null
+        : null,
+    };
+    const cost = recurringExpensePeriodCost(record);
+    rows.push({
+      month,
+      cost: cost
+        ? { amount: cost.amount, currency: cost.currency, rate: cost.rate, month, date: cost.date }
+        : { amount: 0, currency: record.currency, rate: record.exchange_rate, month, date: record.period },
+      expected: {
+        amount: Number(record.expected_amount ?? 0),
+        currency: record.currency,
+        rate: record.exchange_rate,
+        month,
+        date: record.period,
+      },
+      basis: cost?.basis ?? "estimated",
+      source,
+    });
+  }
+  return rows;
+}
+
+/** The company's recurring expense periods of [from, to) (months "YYYY-MM-01"). */
+async function recurringExpenseLedgerQuery(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  companyId: string,
+  from: string,
+  to: string,
+): Promise<{ data: RecurringExpenseLedgerRow[]; error: unknown }> {
+  const { data, error } = await selectAll(
+    supabase
+      .from("recurring_expense_periods")
+      .select(RECURRING_EXPENSE_PERIOD_COLUMNS)
+      .eq("company_id", companyId)
+      .gte("period", from)
+      .lt("period", to),
   );
+  return {
+    data: toRecurringExpenseLedgerRows((data ?? []) as unknown as RecurringExpensePeriodRecord[]),
+    error,
+  };
+}
+
+/** The ledger's figures that count (a voided period adds nothing). */
+function expenseAmounts(rows: RecurringExpenseLedgerRow[]): FxAmount[] {
+  return rows.filter((row) => row.source.status !== "voided" && row.cost.amount !== 0).map((row) => row.cost);
+}
+
+function estimatedExpenseAmounts(rows: RecurringExpenseLedgerRow[]): FxAmount[] {
+  return rows
+    .filter((row) => row.source.status !== "voided" && row.basis === "estimated" && row.cost.amount !== 0)
+    .map((row) => row.cost);
 }
 
 /** One ledger row per cost period of a non-pooled service (see the comment above). */
@@ -626,6 +760,16 @@ export type MonthlyResult = {
   // the split that already existed inside the calculation.
   generalCostDocuments: number;
   generalPersonnelCosts: number;
+  /**
+   * Recurring expenses of the month (gastos recurrentes, 20261219010000):
+   * the third component of generalCosts --
+   * generalCostDocuments + generalPersonnelCosts + generalRecurringExpenses
+   * === generalCosts. A linked invoice is here and NOT in
+   * generalCostDocuments (generalNet).
+   */
+  generalRecurringExpenses: number;
+  /** The part of generalRecurringExpenses that is still an estimate (no invoice, not confirmed). */
+  generalRecurringExpensesEstimated: number;
   operatingResult: number;
   pendingProjectCount: number;
   /**
@@ -672,6 +816,8 @@ export async function computeMonthlyResult(
     generalCosts: 0,
     generalCostDocuments: 0,
     generalPersonnelCosts: 0,
+    generalRecurringExpenses: 0,
+    generalRecurringExpensesEstimated: 0,
     operatingResult: 0,
     pendingProjectCount: 0,
     hasError: false,
@@ -706,6 +852,7 @@ export async function computeMonthlyResult(
     { data: personnelIdRows, error: personnelIdError },
     projectsWithStatus,
     { data: recurringRecords, error: recurringError },
+    { data: expenseRecords, error: expenseError },
   ] = await Promise.all([
     supabase.from("companies").select("currency").eq("id", companyId).maybeSingle(),
     selectAll(supabase
@@ -716,7 +863,7 @@ export async function computeMonthlyResult(
       .or(effectivePeriodFilter(monthStartStr, monthEndStr))),
     selectAll(supabase
       .from("cost_documents")
-      .select("net_amount, classification, currency, exchange_rate, document_date, recognized_period, covered_by_cost_pool_id, service_allocated_amount, technician_linked_amount")
+      .select(COST_DOCUMENT_REPORT_COLUMNS)
       .eq("company_id", companyId)
       .or(effectivePeriodFilter(monthStartStr, monthEndStr))),
     supabase.from("personnel").select("id").eq("company_id", companyId),
@@ -725,6 +872,7 @@ export async function computeMonthlyResult(
       return [];
     }),
     recurringLedgerQuery(supabase, companyId),
+    recurringExpenseLedgerQuery(supabase, companyId, monthStartStr, monthEndStr),
   ]);
 
   // Falls back to a currency no company can actually have (the check
@@ -758,6 +906,7 @@ export async function computeMonthlyResult(
     "el costo del personal": personnelError,
     "el estado de costo de los proyectos": projectStatusError,
     "los servicios recurrentes": recurringError,
+    "los gastos recurrentes": expenseError,
   });
   const hasError = errors.length > 0;
 
@@ -792,6 +941,9 @@ export async function computeMonthlyResult(
   const generalCostAmounts = costAmounts("general");
   // Payroll has no rate of its own: always the month's.
   const personnelAmounts = personnelRows.map((row) => inMonth(Number(row.amount ?? 0), row.currency));
+  // Recurring expenses: each period once (invoice / confirmed / estimate).
+  const expenseRows = (expenseRecords ?? []).filter((row) => row.month === monthStartStr);
+  const recurringExpenseAmounts = expenseAmounts(expenseRows);
 
   const fx = await createConverter(companyCurrency, [
     ...recurringRevenueAmounts,
@@ -800,6 +952,7 @@ export async function computeMonthlyResult(
     ...directCostAmounts,
     ...generalCostAmounts,
     ...personnelAmounts,
+    ...recurringExpenseAmounts,
   ]);
 
   const recurringRevenue = fx.sum(recurringRevenueAmounts);
@@ -811,9 +964,11 @@ export async function computeMonthlyResult(
   const directCosts = fx.sum(directCostAmounts) + recurringCosts;
   const generalCostDocuments = fx.sum(generalCostAmounts);
   const personnelCosts = fx.sum(personnelAmounts);
+  const generalRecurringExpenses = fx.sum(recurringExpenseAmounts);
+  const generalRecurringExpensesEstimated = fx.sum(estimatedExpenseAmounts(expenseRows));
   const currencyConversionPending = fx.pendingMonths.size > 0;
 
-  const generalCosts = generalCostDocuments + personnelCosts;
+  const generalCosts = generalCostDocuments + personnelCosts + generalRecurringExpenses;
   const directMargin = netSales - directCosts;
   const operatingResult = directMargin - generalCosts;
 
@@ -828,6 +983,8 @@ export async function computeMonthlyResult(
     generalCosts,
     generalCostDocuments,
     generalPersonnelCosts: personnelCosts,
+    generalRecurringExpenses,
+    generalRecurringExpensesEstimated,
     operatingResult,
     pendingProjectCount,
     hasError,
@@ -839,7 +996,7 @@ export async function computeMonthlyResult(
       companyCurrency,
       fx.summarize([...salesAmounts, ...recurringRevenueAmounts]),
       fx.summarize([...directCostAmounts, ...recurringCostAmounts]),
-      fx.summarize([...generalCostAmounts, ...personnelAmounts]),
+      fx.summarize([...generalCostAmounts, ...personnelAmounts, ...recurringExpenseAmounts]),
     ),
   };
 }
@@ -937,6 +1094,107 @@ export async function getRecurringMonthDetail(
   };
 }
 
+/** One period of the recurring expenses drill-down, with the figure the report added. */
+export type RecurringExpenseMonthLine = RecurringExpenseSource & {
+  basis: RecurringExpensePeriodCost["basis"] | "voided";
+  /** What the period adds, in `currency` (the invoice's for a linked one); 0 when voided. */
+  amount: number;
+  currency: string;
+  /** In the company's currency with the report's rate; null when there is none. */
+  converted: number | null;
+};
+
+export type RecurringExpenseMonthDetail = {
+  currency: string;
+  lines: RecurringExpenseMonthLine[];
+  /** Σ converted = MonthlyResult.generalRecurringExpenses. */
+  total: number;
+  /** Expected amount of every period that is not voided. */
+  expectedTotal: number;
+  /** Confirmed without an invoice. */
+  confirmedTotal: number;
+  /** Linked invoices. */
+  realTotal: number;
+  /** Still an estimate. */
+  estimatedTotal: number;
+  currencyConversionPending: boolean;
+  hasError: boolean;
+  errors: string[];
+};
+
+/**
+ * The recurring expenses of a month (the "Gastos recurrentes" row of the
+ * general costs, and the module's month view): every period with what it
+ * adds, from the same ledger and rates as computeMonthlyResult, so `total`
+ * is exactly MonthlyResult.generalRecurringExpenses.
+ */
+export async function getRecurringExpenseMonthDetail(
+  companyId: string,
+  period: string,
+): Promise<RecurringExpenseMonthDetail> {
+  const empty: RecurringExpenseMonthDetail = {
+    currency: "?",
+    lines: [],
+    total: 0,
+    expectedTotal: 0,
+    confirmedTotal: 0,
+    realTotal: 0,
+    estimatedTotal: 0,
+    currencyConversionPending: false,
+    hasError: false,
+    errors: [],
+  };
+  const user = await getSession();
+  if (!user) return empty;
+
+  const supabase = await createClient();
+  const monthStartStr = monthKey(period);
+  const { end } = monthRange(monthStartStr);
+  const [{ data: companyRow, error: companyError }, { data: ledger, error: ledgerError }] = await Promise.all([
+    supabase.from("companies").select("currency").eq("id", companyId).maybeSingle(),
+    recurringExpenseLedgerQuery(supabase, companyId, monthStartStr, end),
+  ]);
+  const errors = failedQueries({ "la empresa": companyError, "los gastos recurrentes": ledgerError });
+  const currency = (companyRow?.currency ?? "?") as string;
+
+  const rows = (ledger ?? []).filter((row) => row.month === monthStartStr);
+  const counted = rows.filter((row) => row.source.status !== "voided");
+  const amounts = expenseAmounts(rows);
+  const fx = await createConverter(currency, [...amounts, ...counted.map((row) => row.expected)]);
+  const sumOf = (basis: RecurringExpensePeriodCost["basis"]) =>
+    fx.sum(counted.filter((row) => row.basis === basis).map((row) => row.cost));
+
+  const lines: RecurringExpenseMonthLine[] = rows
+    .map((row) => {
+      const voided = row.source.status === "voided";
+      return {
+        ...row.source,
+        basis: voided ? ("voided" as const) : row.basis,
+        amount: voided ? 0 : row.cost.amount,
+        currency: row.cost.currency,
+        converted: voided ? 0 : fx.convertOrNull(row.cost),
+      };
+    })
+    .sort(
+      (a, b) =>
+        (a.category ?? "").localeCompare(b.category ?? "", "es") ||
+        a.description.localeCompare(b.description, "es"),
+    );
+
+  return {
+    currency,
+    lines,
+    total: fx.sum(amounts),
+    expectedTotal: fx.sum(counted.map((row) => row.expected)),
+    confirmedTotal: sumOf("confirmed"),
+    realTotal: sumOf("invoice"),
+    estimatedTotal: sumOf("estimated"),
+    currencyConversionPending: fx.pendingMonths.size > 0,
+    hasError: errors.length > 0,
+    errors,
+  };
+}
+
 /**
  * Redesign helper: last `months` calendar months of computeMonthlyResult,
  * oldest first, ending at `period`. Same math as computeMonthlyResult
@@ -981,6 +1239,8 @@ export async function getMonthlySeries(
     generalCosts: 0,
     generalCostDocuments: 0,
     generalPersonnelCosts: 0,
+    generalRecurringExpenses: 0,
+    generalRecurringExpensesEstimated: 0,
     operatingResult: 0,
     pendingProjectCount: 0,
     hasError: false,
@@ -1019,6 +1279,7 @@ export async function getMonthlySeries(
     { data: personnelRows, error: personnelError },
     projects,
     { data: recurringRecords, error: recurringError },
+    { data: expenseRecords, error: expenseError },
   ] = await Promise.all([
     supabase.from("companies").select("currency").eq("id", companyId).maybeSingle(),
     selectAll(supabase
@@ -1029,7 +1290,7 @@ export async function getMonthlySeries(
       .or(effectivePeriodFilter(rangeStart, rangeEnd))),
     selectAll(supabase
       .from("cost_documents")
-      .select("net_amount, classification, currency, exchange_rate, document_date, recognized_period, covered_by_cost_pool_id, service_allocated_amount, technician_linked_amount")
+      .select(COST_DOCUMENT_REPORT_COLUMNS)
       .eq("company_id", companyId)
       .or(effectivePeriodFilter(rangeStart, rangeEnd))),
     selectAll(supabase
@@ -1040,6 +1301,7 @@ export async function getMonthlySeries(
       .lt("period", rangeEnd)),
     getProjects(companyId),
     recurringLedgerQuery(supabase, companyId),
+    recurringExpenseLedgerQuery(supabase, companyId, rangeStart, rangeEnd),
   ]);
 
 
@@ -1087,6 +1349,7 @@ export async function getMonthlySeries(
     "las fechas de costo de los proyectos": costDateError,
     "las confirmaciones de costo cero": confirmationError,
     "los servicios recurrentes": recurringError,
+    "los gastos recurrentes": expenseError,
   });
   const hasError = errors.length > 0;
 
@@ -1129,6 +1392,10 @@ export async function getMonthlySeries(
   const recurringRevenueAmounts = ledgerRevenue(recurringLedger);
   const recurringCostAmounts = recurringLedger.flatMap((row) => row.costs);
 
+  const expenseLedger = (expenseRecords ?? []).filter((row) => row.month >= rangeStart && row.month < rangeEnd);
+  const recurringExpenseAmounts = expenseAmounts(expenseLedger);
+  const estimatedRecurringExpenseAmounts = estimatedExpenseAmounts(expenseLedger);
+
   const fx = await createConverter(companyCurrency, [
     ...salesAmounts,
     ...directCostAmounts,
@@ -1136,6 +1403,7 @@ export async function getMonthlySeries(
     ...personnelAmounts,
     ...recurringRevenueAmounts,
     ...recurringCostAmounts,
+    ...recurringExpenseAmounts,
   ]);
   const pendingMonths = fx.pendingMonths;
   const byMonth = (amounts: FxAmount[]) => {
@@ -1150,6 +1418,8 @@ export async function getMonthlySeries(
   const recurringRevenueByMonth = byMonth(recurringRevenueAmounts);
   const recurringCostsByMonth = byMonth(recurringCostAmounts);
   const personnelCostsByMonth = byMonth(personnelAmounts);
+  const recurringExpensesByMonth = byMonth(recurringExpenseAmounts);
+  const estimatedRecurringExpensesByMonth = byMonth(estimatedRecurringExpenseAmounts);
 
   const projectsWithCostsByMonth = new Map<string, Set<string>>();
   for (const row of costDateRows ?? []) {
@@ -1177,7 +1447,9 @@ export async function getMonthlySeries(
     const directCosts = (directCostsByMonth.get(p) ?? 0) + recurringCosts;
     const generalCostDocuments = generalCostDocsByMonth.get(p) ?? 0;
     const generalPersonnelCosts = personnelCostsByMonth.get(p) ?? 0;
-    const generalCosts = generalCostDocuments + generalPersonnelCosts;
+    const generalRecurringExpenses = recurringExpensesByMonth.get(p) ?? 0;
+    const generalRecurringExpensesEstimated = estimatedRecurringExpensesByMonth.get(p) ?? 0;
+    const generalCosts = generalCostDocuments + generalPersonnelCosts + generalRecurringExpenses;
     const directMargin = netSales - directCosts;
     const operatingResult = directMargin - generalCosts;
 
@@ -1199,6 +1471,8 @@ export async function getMonthlySeries(
       generalCosts,
       generalCostDocuments,
       generalPersonnelCosts,
+      generalRecurringExpenses,
+      generalRecurringExpensesEstimated,
       operatingResult,
       pendingProjectCount,
       hasError,
@@ -1210,7 +1484,11 @@ export async function getMonthlySeries(
         companyCurrency,
         fx.summarize([...ofMonth(salesAmounts), ...ofMonth(recurringRevenueAmounts)]),
         fx.summarize([...ofMonth(directCostAmounts), ...ofMonth(recurringCostAmounts)]),
-        fx.summarize([...ofMonth(generalCostDocAmounts), ...ofMonth(personnelAmounts)]),
+        fx.summarize([
+          ...ofMonth(generalCostDocAmounts),
+          ...ofMonth(personnelAmounts),
+          ...ofMonth(recurringExpenseAmounts),
+        ]),
       ),
     };
   });

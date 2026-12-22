@@ -2634,6 +2634,12 @@ export type CostDocument = {
    * job and month, so this part is never also a general cost.
    */
   technician_linked_amount?: number;
+  /**
+   * The net of a purchase invoice linked to a recurring expense period
+   * (computed column, 20261219010000): that period counts it, so it is never
+   * also a loose general cost.
+   */
+  recurring_expense_linked_amount?: number;
 };
 
 export type CostDocumentWithRelations = CostDocument & {
@@ -2740,7 +2746,7 @@ export const getCostDocuments = cache(async (
   let query = supabase
     .from("cost_documents")
     .select(
-      "id, company_id, supplier_id, project_id, classification, category, status, document_date, currency, net_amount, tax_amount, total_amount, source_document_type, document_number, created_at, updated_at, recognized_period, recognized_period_set_by, recognized_period_set_at, covered_by_cost_pool_id, service_allocated_amount, technician_linked_amount, exchange_rate, suppliers (name), projects (name)",
+      "id, company_id, supplier_id, project_id, classification, category, status, document_date, currency, net_amount, tax_amount, total_amount, source_document_type, document_number, created_at, updated_at, recognized_period, recognized_period_set_by, recognized_period_set_at, covered_by_cost_pool_id, service_allocated_amount, technician_linked_amount, recurring_expense_linked_amount, exchange_rate, suppliers (name), projects (name)",
     )
     .eq("company_id", companyId);
 
@@ -2855,6 +2861,7 @@ export const getCostDocuments = cache(async (
       covered_by_cost_pool_id: row.covered_by_cost_pool_id ?? null,
       service_allocated_amount: Number(row.service_allocated_amount ?? 0),
       technician_linked_amount: Number(row.technician_linked_amount ?? 0),
+      recurring_expense_linked_amount: Number(row.recurring_expense_linked_amount ?? 0),
       supplier_name: supplier?.name ?? null,
       project_name: project?.name ?? null,
       // Split with cost_allocations, allocated to recurring services, or the
@@ -2862,7 +2869,8 @@ export const getCostDocuments = cache(async (
       is_allocated:
         (allocationCounts.get(row.id) ?? 0) > 0 ||
         Number(row.service_allocated_amount ?? 0) > 0 ||
-        Number(row.technician_linked_amount ?? 0) > 0,
+        Number(row.technician_linked_amount ?? 0) > 0 ||
+        Number(row.recurring_expense_linked_amount ?? 0) > 0,
       is_split: (allocationCounts.get(row.id) ?? 0) > 0,
       has_attachment: (attachmentCounts.get(row.id) ?? 0) > 0,
     };

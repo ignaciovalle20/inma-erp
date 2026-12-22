@@ -50,6 +50,11 @@ async function runGeneration() {
   // invoices already imported (best effort -- never fails the cron).
   await suggestCostsForNewPeriods(supabase);
 
+  // And the month's recurring expense periods (gastos recurrentes,
+  // 20261219010000), every company. Best effort as well.
+  const { error: expensesError } = await supabase.rpc("generate_due_recurring_expense_periods");
+  if (expensesError) console.error(expensesError);
+
   return NextResponse.json({
     generated: data?.length ?? 0,
     occurrences: data ?? [],

@@ -1,4 +1,14 @@
+import Link from "next/link";
 import { Money } from "@/components/Money";
+
+/** A part of the general costs shown under its row (e.g. the recurring expenses, with how much is still estimated). */
+export type WaterfallGeneralDetail = {
+  label: string;
+  value: number;
+  /** Part of `value` that is still an estimate. */
+  estimated?: number;
+  href?: string;
+};
 
 export function Waterfall({
   currency,
@@ -7,6 +17,7 @@ export function Waterfall({
   directMargin,
   generalCosts,
   operatingResult,
+  generalDetail,
 }: {
   currency: string;
   netSales: number;
@@ -14,6 +25,7 @@ export function Waterfall({
   directMargin: number;
   generalCosts: number;
   operatingResult: number;
+  generalDetail?: WaterfallGeneralDetail;
 }) {
   const base = netSales !== 0 ? netSales : 1;
   const rows = [
@@ -46,6 +58,25 @@ export function Waterfall({
               }`}
             />
           </div>
+          {row.label === "− Costos generales" && generalDetail && Math.abs(generalDetail.value) >= 0.005 ? (
+            <div className="flex items-center justify-between pl-3 text-[11.5px] text-[var(--color-muted)]">
+              {generalDetail.href ? (
+                <Link href={generalDetail.href} className="text-[var(--color-accent-strong)]">
+                  {generalDetail.label}
+                </Link>
+              ) : (
+                <span>{generalDetail.label}</span>
+              )}
+              <span className="flex items-center gap-1.5">
+                <Money value={generalDetail.value} currency={currency} showCurrency={false} />
+                {generalDetail.estimated && Math.abs(generalDetail.estimated) >= 0.005 ? (
+                  <span className="text-[var(--color-warning-ink)]">
+                    (<Money value={generalDetail.estimated} currency={currency} showCurrency={false} /> estimado)
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          ) : null}
           <div className="h-1.5 w-full rounded-full bg-[var(--color-hairline-soft)]">
             <div
               className="h-1.5 rounded-full bg-[var(--color-accent-bright)]"
