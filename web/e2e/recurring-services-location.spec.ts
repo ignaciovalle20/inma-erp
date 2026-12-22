@@ -159,7 +159,7 @@ test("the menu shows Servicios recurrentes in Gestión, right after Proyectos, a
   await page.goto(`/companies/${ids.company}`);
   const groups = await sidebarGroups(page);
 
-  expect(groups["GESTIÓN"]).toEqual(["Resumen", "Ventas", "Costos", "Proyectos", "Servicios recurrentes"]);
+  expect(groups["GESTIÓN"]).toEqual(["Resumen", "Ventas", "Costos", "Proyectos", "Servicios recurrentes", "Gastos recurrentes"]);
   expect(groups["CONFIGURACIÓN"]).toBeDefined();
   expect(groups["CONFIGURACIÓN"]).not.toContain("Servicios recurrentes");
 
